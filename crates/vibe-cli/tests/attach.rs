@@ -113,7 +113,9 @@ impl World {
             // Not over SSH, even if these tests are run that way: a hangup
             // means something else there.
             .env_remove("SSH_CONNECTION")
-            .env_remove("SSH_TTY");
+            .env_remove("SSH_TTY")
+            // And never this machine's own clipboard.
+            .env("VIBE_CLIPBOARD", "");
         cmd
     }
 
@@ -471,6 +473,177 @@ fn the_programs_own_title_is_kept_out() {
     term.type_line(r"printf '\033]0;stolen\007shown-%s\n' $((9*9))");
     term.expect("shown-81");
     assert!(!term.text().contains("\x1b]0;stolen"), "{:?}", term.text());
+}
+
+/// A stand-in for `pbcopy`: a script that keeps each copy it's given, and
+/// where it keeps them.
+fn fake_clipboard(w: &World) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let kept = w.layout.home().join("copied");
+    let program = w.layout.home().join("fake-pbcopy");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\ncat >> '{0}.part' && mv '{0}.part' '{0}'\n",
+            kept.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (program, kept)
+}
+
+fn wait_for_copy(kept: &Path, text: &str) {
+    wait_until("the copy", || {
+        std::fs::read_to_string(kept).is_ok_and(|got| got == text)
+    });
+}
+
+#[test]
+fn what_the_program_copies_reaches_the_clipboard() {
+    let w = world();
+    let _shim = w.shell();
+    let (program, kept) = fake_clipboard(&w);
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "quiet-amber-otter"])
+        .env("VIBE_CLIPBOARD", &program);
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    term.attached();
+    // "hello ✓", as OSC 52 carries it; and a query, which is never answered.
+    term.type_line(r"printf '\033]52;c;aGVsbG8g4pyT\007\033]52;c;?\007shown-%s\n' $((9*9))");
+    term.expect("shown-81");
+    wait_for_copy(&kept, "hello ✓");
+    // The terminal is given it too: it may be one that takes it.
+    assert!(term.text().contains("\x1b]52;c;aGVsbG8g4pyT\x07"));
+}
+
+#[test]
+fn over_ssh_the_clipboard_here_is_left_alone() {
+    let w = world();
+    let _shim = w.shell();
+    let (program, kept) = fake_clipboard(&w);
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "quiet-amber-otter"])
+        .env("VIBE_CLIPBOARD", &program)
+        .env("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22");
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    term.attached();
+    term.type_line(r"printf '\033]52;c;aGk=\007shown-%s\n' $((9*9))");
+    term.expect("shown-81");
+    // The terminal of whoever is at the other end is given it.
+    assert!(term.text().contains("\x1b]52;c;aGk=\x07"));
+    term.type_bytes(b"\x1c");
+    term.expect("[detached from quiet-amber-otter]");
+    assert_eq!(term.wait(), Some(0));
+    assert!(!kept.exists(), "copied over SSH");
+}
+
+#[test]
+fn the_newest_of_many_copies_is_the_one_kept() {
+    let w = world();
+    let _shim = w.shell();
+    let (program, kept) = fake_clipboard(&w);
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "quiet-amber-otter"])
+        .env("VIBE_CLIPBOARD", &program);
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    term.attached();
+    // "old" two hundred times, then "new".
+    term.type_line(
+        r"i=0; while [ $i -lt 200 ]; do printf '\033]52;c;b2xk\007'; i=$((i+1)); done; printf '\033]52;c;bmV3\007shown-%s\n' $((9*9))",
+    );
+    term.expect("shown-81");
+    wait_until("the last copy", || {
+        std::fs::read_to_string(&kept).is_ok_and(|got| got.ends_with("new"))
+    });
+    term.type_bytes(b"\x1c");
+    assert_eq!(term.wait(), Some(0));
+    let got = std::fs::read_to_string(&kept).unwrap();
+    assert!(got.ends_with("new"), "{got:?}");
+    assert!(
+        got.len() < 200 * 3,
+        "every copy was made: {} bytes",
+        got.len()
+    );
+}
+
+#[test]
+fn a_clipboard_program_that_has_stopped_doesnt_keep_the_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world();
+    let _shim = w.shell();
+    let program = w.layout.home().join("stuck-pbcopy");
+    std::fs::write(&program, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "quiet-amber-otter"])
+        .env("VIBE_CLIPBOARD", &program);
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    term.attached();
+    term.type_line(r"printf '\033]52;c;aGk=\007shown-%s\n' $((9*9))");
+    term.expect("shown-81");
+    term.type_bytes(b"\x1c");
+    term.expect("[detached from quiet-amber-otter]");
+    let detached = Instant::now();
+    assert_eq!(term.wait(), Some(0));
+    assert!(
+        detached.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        detached.elapsed()
+    );
+    assert!(term.cooked());
+}
+
+/// As the menu runs a remote agent's line, `vibe attach --via ssh -t <host>
+/// vibe attach <ref>`, with a script standing in for the `ssh`: it has the
+/// terminal for what's typed and for its size, and what it shows goes by
+/// way of `vibe`.
+#[test]
+fn an_attach_by_way_of_another_program_copies_here() {
+    let w = world();
+    let (program, kept) = fake_clipboard(&w);
+    let far = r"printf '\033]0;far-title\007\033]52;c;aGVsbG8g4pyT\007'
+        echo size=$(stty size | tr ' ' x)=
+        read word
+        echo got-$word-$((9*9))";
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "--via", "sh", "-c", far])
+        .env("VIBE_CLIPBOARD", &program);
+    let mut term = Term::spawn(
+        cmd,
+        Size {
+            rows: 30,
+            cols: 100,
+        },
+    );
+    term.expect("size=30x100=");
+    // The far attach's title comes through, and the copy with it.
+    assert!(term.text().contains("\x1b]0;far-title\x07"));
+    assert!(term.text().contains("\x1b]52;c;aGVsbG8g4pyT\x07"));
+    wait_for_copy(&kept, "hello ✓");
+    term.type_line("typed");
+    term.expect("got-typed-81");
+    assert_eq!(term.wait(), Some(0));
+}
+
+#[test]
+fn an_attach_by_way_of_a_program_that_fails_says_so() {
+    let w = world();
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "--via", "sh", "-c", "echo far-away; exit 7"]);
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    term.expect("far-away");
+    assert_eq!(term.wait(), Some(7));
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "--via", "/no/such/program"]);
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    term.expect("vibe: /no/such/program: ");
+    assert_eq!(term.wait(), Some(1));
+    // Ended by a signal, as a shell says it.
+    let mut cmd = w.vibe();
+    cmd.args(["attach", "--via", "sh", "-c", "kill -TERM $$"]);
+    let mut term = Term::spawn(cmd, Size { rows: 24, cols: 80 });
+    assert_eq!(term.wait(), Some(128 + libc::SIGTERM));
 }
 
 #[test]

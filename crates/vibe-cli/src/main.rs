@@ -2,6 +2,7 @@
 
 mod attach;
 mod client;
+mod clipboard;
 mod doctor;
 mod key;
 mod mcp;
@@ -31,6 +32,11 @@ usage: vibe [--socket PATH] <command>
 commands:
   attach REF  join an agent's terminal; Ctrl-\\ detaches, and so does closing
               the window. From elsewhere: ssh -t <host> vibe attach REF
+  attach --via COMMAND...
+              run an attach that goes through another program, as
+              ssh -t <host> vibe attach REF does. On a Mac, and not over
+              SSH, what the agent copies (OSC 52) goes on the clipboard, as
+              with attach REF; elsewhere it's left to your terminal
   ls          list the sessions on this host
   hello       check that vibed is up, and print what it reports
   doctor      check what agents here need: git, gh's login and git using it,
@@ -116,6 +122,8 @@ options:
 environment:
   VIBE_CLAUDE     the claude that setup-token runs (default: claude on PATH)
   VIBE_API_KEY    the API key vibe mcp sends
+  VIBE_CLIPBOARD  the program attach gives what an agent copies, on its stdin
+                  (default: pbcopy on a Mac, none elsewhere); empty for none
   VIBE_LOGIN_KEYCHAIN
                   allow lets a vibe outside an app bundle reach the login
                   Keychain for setup-token; never keeps any vibe out";
@@ -123,6 +131,7 @@ environment:
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Attach(String),
+    AttachVia(Vec<String>),
     Ls,
     Hello,
     Doctor,
@@ -163,7 +172,17 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 socket = Some(PathBuf::from(iter.next().ok_or("--socket needs a path")?));
                 continue;
             }
-            "attach" => Command::Attach(iter.next().ok_or("attach needs a ref")?.clone()),
+            "attach" => match iter.next().ok_or("attach needs a ref")?.as_str() {
+                // Everything after it is the command's, its options too.
+                "--via" => {
+                    let command: Vec<String> = iter.by_ref().cloned().collect();
+                    if command.is_empty() {
+                        return Err("attach --via needs a command".into());
+                    }
+                    Command::AttachVia(command)
+                }
+                agent => Command::Attach(agent.to_owned()),
+            },
             "ls" => Command::Ls,
             "hello" => Command::Hello,
             "doctor" => {
@@ -345,6 +364,15 @@ fn main() -> ExitCode {
             return match attach::attach(&socket, &agent) {
                 Ok(attach::End::Lost) => ExitCode::FAILURE,
                 Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("vibe: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Command::AttachVia(command) => {
+            return match attach::attach_via(&command) {
+                Ok(code) => ExitCode::from(code),
                 Err(e) => {
                     eprintln!("vibe: {e}");
                     ExitCode::FAILURE
@@ -573,6 +601,21 @@ mod tests {
         );
         assert!(parse(&["doctor", "--fxi"]).is_err());
         assert!(parse(&["attach"]).is_err());
+        assert!(parse(&["attach", "--via"]).is_err());
+        // The command's own options are its, --socket and --help too.
+        assert_eq!(
+            parse(&[
+                "attach", "--via", "ssh", "-t", "me@vps", "vibe", "attach", "x", "-h"
+            ]),
+            Ok(Args::Run {
+                socket: None,
+                command: Command::AttachVia(
+                    ["ssh", "-t", "me@vps", "vibe", "attach", "x", "-h"]
+                        .map(String::from)
+                        .to_vec()
+                )
+            })
+        );
         assert_eq!(
             parse(&["setup-token"]),
             Ok(Args::Run {

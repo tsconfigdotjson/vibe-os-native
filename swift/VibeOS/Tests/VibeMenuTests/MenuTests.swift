@@ -520,10 +520,13 @@ import VibeRPC
         #expect(
             withSocket.command(for: try agent("a"))
                 == "exec '/opt/my vibe/vibe' --socket '/tmp/v/vibed.sock' attach 'a'")
-        // Another host's agent attaches over SSH, as vibed says, and its
-        // ttys, which are the other host's, aren't looked for here.
+        // Another host's agent attaches over SSH, as vibed says, by way of
+        // this app's vibe, which sees to the clipboard; and its ttys, which
+        // are the other host's, aren't looked for here.
         let remote = try agent("b", host: "vps")
-        #expect(withSocket.command(for: remote) == "exec ssh -t vps vibe attach b")
+        #expect(
+            withSocket.command(for: remote)
+                == "exec '/opt/my vibe/vibe' --socket '/tmp/v/vibed.sock' attach --via ssh -t vps vibe attach b")
         terminal.tabs["/dev/ttys001"] = "something else"
         #expect(try withSocket.attach(remote, attached: ["/dev/ttys001"]) == .opened(tty: "/dev/ttys002"))
     }
@@ -995,7 +998,7 @@ import VibeRPC
         await model.attach(b)
         // The host's ttys are its own, so nothing here is raised for them.
         #expect(terminal.raised.isEmpty)
-        #expect(terminal.ran == ["exec ssh -t vps vibe attach b"])
+        #expect(terminal.ran == ["exec '/usr/local/bin/vibe' attach --via ssh -t vps vibe attach b"])
         #expect(daemon.params(of: SessionsAttach.name).first?["host"] as? String == "vps")
     }
 

@@ -21,6 +21,7 @@ use vibe_core::rpc::{SessionAttach, SessionExit, SessionParams, SessionsAttach};
 use vibe_core::shim::{self, Frame, FrameKind, Hello, PROTOCOL, Role, Size};
 
 use crate::client::{self, ClientError};
+use crate::clipboard::{self, Clipboard};
 
 /// `Ctrl-\`, as a terminal sends it.
 const DETACH: u8 = 0x1c;
@@ -228,14 +229,20 @@ fn catch(signals: &[libc::c_int]) -> io::Result<std::fs::File> {
 }
 
 /// Drops the program's own window-title sequences (OSC 0, 1 and 2) from
-/// what it writes, so the window keeps the title `vibe attach` gave it; and
-/// notes whether the alternate screen is in use. Sequences split across
-/// reads are held until they're whole.
+/// what it writes, so the window keeps the title `vibe attach` gave it;
+/// notes whether the alternate screen is in use; and notes what the program
+/// copies (OSC 52), which still goes on to the terminal, as one that takes
+/// it may be further along. Sequences split across reads are held until
+/// they're whole.
 #[derive(Debug, Default)]
 pub(crate) struct Filter {
     state: FilterState,
     held: Vec<u8>,
     pub(crate) alternate: bool,
+    /// Titles are passed on: they're another `vibe attach`'s, further in.
+    keep_titles: bool,
+    /// What's been copied since this was last emptied, oldest first.
+    pub(crate) copied: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -245,13 +252,25 @@ enum FilterState {
     Escape,
     Csi,
     Osc,
+    /// In what an OSC 52 carries, which is base64 and may be long.
+    Copy,
     OscEscape,
 }
 
-/// Past this, a sequence is passed through as it is rather than held.
+/// Past this, a sequence is passed through as it is rather than held. A copy
+/// may be longer: [`clipboard::MAX_SEQUENCE`].
 const MAX_HELD: usize = 4096;
 
 impl Filter {
+    /// One for what another `vibe attach` shows, as over `ssh`: that one has
+    /// seen to the titles, and this only notes what's copied.
+    pub(crate) fn keeping_titles() -> Filter {
+        Filter {
+            keep_titles: true,
+            ..Filter::default()
+        }
+    }
+
     pub(crate) fn feed(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
         for &b in bytes {
             match self.state {
@@ -290,21 +309,49 @@ impl Filter {
                         self.held.push(b);
                         self.state = FilterState::OscEscape;
                     } else {
+                        // The second `;` of an OSC 52 starts what it carries.
+                        if b == b';' && self.held.starts_with(b"\x1b]52;") {
+                            self.state = FilterState::Copy;
+                        }
                         self.held.push(b);
                     }
                 }
-                FilterState::OscEscape => {
+                FilterState::Copy => {
                     self.held.push(b);
-                    if b == b'\\' {
+                    if b == 0x07 {
                         self.end_osc(out);
-                    } else {
-                        // Not a terminator: pass it all on as it came.
+                    } else if b == 0x1b {
+                        self.state = FilterState::OscEscape;
+                    } else if !clipboard::is_data(b) {
+                        // Not a copy after all, as when a program died
+                        // part-way through one: what follows is to be seen
+                        // now, not held for a megabyte.
                         out.append(&mut self.held);
                         self.state = FilterState::Ground;
                     }
                 }
+                FilterState::OscEscape => {
+                    if b == b'\\' {
+                        self.held.push(b);
+                        self.end_osc(out);
+                    } else {
+                        // Not a terminator: the OSC is passed on as it came,
+                        // and the escape starts a sequence of its own, which
+                        // may be a title or a mode to follow.
+                        self.held.pop();
+                        out.append(&mut self.held);
+                        self.held.push(0x1b);
+                        self.state = FilterState::Escape;
+                        self.feed(&[b], out);
+                    }
+                }
             }
-            if self.held.len() > MAX_HELD {
+            let most = if self.held.starts_with(b"\x1b]52;") {
+                clipboard::MAX_SEQUENCE
+            } else {
+                MAX_HELD
+            };
+            if self.held.len() > most {
                 out.append(&mut self.held);
                 self.state = FilterState::Ground;
             }
@@ -315,9 +362,10 @@ impl Filter {
         let title = [b"\x1b]0;", b"\x1b]1;", b"\x1b]2;"]
             .iter()
             .any(|p| self.held.starts_with(*p));
-        if title {
+        if title && !self.keep_titles {
             self.held.clear();
         } else {
+            self.copied.extend(clipboard::copied(&self.held));
             out.append(&mut self.held);
         }
         self.state = FilterState::Ground;
@@ -489,14 +537,23 @@ pub(crate) fn attach_to(found: &SessionAttach) -> Result<End, AttachError> {
     spawn_signals(signals, stream.try_clone()?, writer, notes.clone());
     let agent = agent.to_owned();
     let title = found.title.clone();
+    let clipboard = Clipboard::here().map(Arc::new);
+    let theirs = clipboard.clone();
     // On a thread of its own, as a write to a terminal that isn't reading
     // blocks for as long as it isn't, and a hangup can come while it does.
     std::thread::spawn(move || {
-        let end = show_session(&stream, &agent, &title);
+        let end = show_session(&stream, &agent, &title, theirs.as_deref());
         let _ = notes.send(Note::Finished(end));
     });
     let end = wait_for_end(&noted);
     drop(raw);
+    // With the terminal back as it was: a copy still being made doesn't
+    // keep it. Not after a hangup, when what comes next mustn't wait.
+    if let Some(clipboard) = clipboard
+        && end != End::HungUp
+    {
+        clipboard.finish();
+    }
     Ok(end)
 }
 
@@ -531,7 +588,12 @@ fn wait_for_end(notes: &mpsc::Receiver<Note>) -> End {
 
 /// Names the window, shows the session until its stream ends, and says how it
 /// ended. This is all that writes to the terminal while attached.
-fn show_session(stream: &UnixStream, agent: &str, title: &str) -> End {
+fn show_session(
+    stream: &UnixStream,
+    agent: &str,
+    title: &str,
+    clipboard: Option<&Clipboard>,
+) -> End {
     let mut filter = Filter::default();
     let mut out = Vec::new();
     let mut reading = stream;
@@ -547,6 +609,7 @@ fn show_session(stream: &UnixStream, agent: &str, title: &str) -> End {
                 FrameKind::Output => {
                     out.clear();
                     filter.feed(&frame.payload, &mut out);
+                    copy_all(&mut filter, clipboard);
                     if to_terminal(&out).is_err() {
                         break terminal_gone();
                     }
@@ -573,6 +636,66 @@ fn show_session(stream: &UnixStream, agent: &str, title: &str) -> End {
     // After a hangup the terminal is gone; saying goodbye is best effort.
     let _ = to_terminal(format!("{RESET}{leave_alternate}\r\n[{said}]\r\n").as_bytes());
     end
+}
+
+/// Puts what `filter` has seen copied on `clipboard`, if there is one here:
+/// the last of it, as each copy replaces the one before.
+fn copy_all(filter: &mut Filter, clipboard: Option<&Clipboard>) {
+    if let (Some(text), Some(clipboard)) = (filter.copied.drain(..).next_back(), clipboard) {
+        clipboard.copy(text);
+    }
+}
+
+/// Runs `command`, an attach that goes by way of another program, as `ssh -t
+/// <host> vibe attach <ref>` does, on this terminal, and puts what the
+/// session copies on the clipboard here: the `vibe attach` at the far end has
+/// no way to. The program keeps the terminal for what's typed and for its
+/// size; only what it shows comes through here. Returns its exit code. Where
+/// there's no clipboard to reach, as over SSH, it only runs the command.
+pub(crate) fn attach_via(command: &[String]) -> io::Result<u8> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no command"))?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| io::Error::new(e.kind(), format!("{program}: {e}")))?;
+    let mut shown = child.stdout.take().expect("piped");
+    let mut filter = Filter::keeping_titles();
+    let clipboard = Clipboard::here();
+    let mut buf = [0u8; 16 * 1024];
+    let mut out = Vec::new();
+    loop {
+        let n = match shown.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        out.clear();
+        filter.feed(&buf[..n], &mut out);
+        copy_all(&mut filter, clipboard.as_ref());
+        // The terminal has gone, and the program hears of it itself.
+        if to_terminal(&out).is_err() {
+            break;
+        }
+    }
+    // What was held of a sequence that never ended.
+    let _ = to_terminal(&filter.held);
+    drop(shown);
+    let status = child.wait()?;
+    if let Some(clipboard) = clipboard {
+        clipboard.finish();
+    }
+    // Ended by a signal: as a shell says it.
+    use std::os::unix::process::ExitStatusExt;
+    let code = status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal));
+    Ok(code.map_or(1, |code| code as u8))
 }
 
 /// Sends what's typed to the session, until `Ctrl-\` or the end of input.
@@ -709,8 +832,52 @@ mod tests {
         let (out, f) = filter(&[&long, b"\x07z"]);
         assert!(out.ends_with(b"x\x07z"));
         assert_eq!(f.state, FilterState::Ground);
-        // An escape that isn't a terminator ends the OSC.
+        // An escape that isn't a terminator ends the OSC, and starts a
+        // sequence of its own: a title isn't got past this way, and a mode
+        // is still followed.
         assert_eq!(filter(&[b"\x1b]9;n\x1bXy"]).0, b"\x1b]9;n\x1bXy");
+        assert_eq!(filter(&[b"\x1b]9;n\x1b]0;stolen\x07y"]).0, b"\x1b]9;ny");
+        let (out, f) = filter(&[b"\x1b]52;c;aGk\x1b[?1049h"]);
+        assert_eq!(out, b"\x1b]52;c;aGk\x1b[?1049h");
+        assert!(f.alternate && f.copied.is_empty());
+    }
+
+    #[test]
+    fn what_is_copied_is_noted_and_passed_on() {
+        let copy: &[u8] = b"\x1b]52;c;aGVsbG8=\x07";
+        let (out, f) = filter(&[b"a", copy, b"b\x1b]52;c;?\x07"]);
+        assert_eq!(out, b"a\x1b]52;c;aGVsbG8=\x07b\x1b]52;c;?\x07");
+        assert_eq!(f.copied, [b"hello".to_vec()]);
+        // Longer than any other sequence may be, and split across reads.
+        let text = vec![b'x'; 3 * MAX_HELD];
+        let mut long = b"\x1b]52;c;".to_vec();
+        long.extend(std::iter::repeat_n(b"eHh4", MAX_HELD).flatten());
+        long.extend(b"\x1b\\");
+        let (a, b) = long.split_at(MAX_HELD + 7);
+        let (out, f) = filter(&[a, b]);
+        assert_eq!(out, long);
+        assert_eq!(f.copied, [text]);
+        // A copy that's cut short holds nothing back: what follows it shows.
+        let (out, f) = filter(&[b"\x1b]52;c;AAAA", b"seen at once\n"]);
+        assert_eq!(out, b"\x1b]52;c;AAAAseen at once\n");
+        assert!(f.copied.is_empty());
+        assert_eq!(f.state, FilterState::Ground);
+        // One with no end is passed on, and isn't a copy.
+        let mut endless = b"\x1b]52;c;".to_vec();
+        endless.extend(std::iter::repeat_n(b'A', clipboard::MAX_SEQUENCE));
+        let (out, f) = filter(&[&endless, b"\x07z"]);
+        assert!(out.ends_with(b"A\x07z"));
+        assert!(f.copied.is_empty());
+    }
+
+    #[test]
+    fn another_attachs_titles_are_kept() {
+        let mut f = Filter::keeping_titles();
+        let mut out = Vec::new();
+        let all: &[u8] = b"\x1b]0;quiet-amber-otter\x07a\x1b]52;c;aGk=\x07";
+        f.feed(all, &mut out);
+        assert_eq!(out, all);
+        assert_eq!(f.copied, [b"hi".to_vec()]);
     }
 
     #[test]
