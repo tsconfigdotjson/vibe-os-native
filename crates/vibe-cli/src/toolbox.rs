@@ -156,7 +156,7 @@ fn open(socket: &Path) -> Result<(), String> {
     say(&format!(
         "What you install here (sudo apt install …, curl … | sh, npm -g) and log in to \
          (gh auth login) every new linux agent gets. {}",
-        if over_ssh() {
+        if crate::clipboard::over_ssh() {
             "Exit the shell to save; Ctrl-\\ or a dropped connection leaves it open."
         } else {
             "Exit the shell to save, or close the window; Ctrl-\\ leaves it open."
@@ -224,13 +224,6 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
-/// Whether this runs over SSH, where a hangup can be the network dropping.
-fn over_ssh() -> bool {
-    ["SSH_CONNECTION", "SSH_TTY"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-}
-
 /// Says what a save kept, or why it kept nothing.
 fn report_saved(status: &ToolboxStatus) -> Result<(), String> {
     match &status.last {
@@ -250,7 +243,7 @@ fn report_saved(status: &ToolboxStatus) -> Result<(), String> {
 /// noted while it was there. Nobody sees this terminal any more, so an
 /// error goes only where stderr still leads, if anywhere.
 fn after_hangup(socket: &Path, terminal: Option<&str>) {
-    if over_ssh() {
+    if crate::clipboard::over_ssh() {
         return;
     }
     let deadline = Instant::now() + LEAVING;

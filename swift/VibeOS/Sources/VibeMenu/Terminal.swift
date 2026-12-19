@@ -91,9 +91,11 @@ public final class Attacher {
 
     /// The shell command a new window runs for `agent`. A local one goes
     /// through this app's `vibe`; another host's is the `ssh -t <host> vibe
-    /// attach <ref>` line vibed gives it.
+    /// attach <ref>` line vibed gives it, run by this app's `vibe`, which
+    /// puts what the agent copies on this Mac's clipboard: the `vibe` at the
+    /// far end can't.
     public func command(for agent: Agent) -> String {
-        guard agent.isLocal else { return "exec \(agent.attach)" }
+        guard agent.isLocal else { return "exec " + vibeCommand(["attach", "--via", agent.attach]) }
         return "exec " + vibeCommand(["attach", shellQuote(agent.ref)])
     }
 

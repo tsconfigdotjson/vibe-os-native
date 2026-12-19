@@ -56,9 +56,10 @@ works as the destination too.
 
 VibeOS installs `vibed` on the server as a systemd user service and links it to
 the Mac over SSH, so nothing new is opened on the server. Its agents then appear
-in the Mac's menu and MCP. Clicking one attaches with `ssh -t HOST
+in the Mac's menu and MCP. Clicking one attaches with `vibe attach --via ssh -t HOST
 .local/lib/vibeos/vibe attach REF`, by that path because a command over SSH doesn't
-get a login shell's `PATH`.
+get a login shell's `PATH`. The Mac's `vibe` runs the `ssh` so that what the agent
+copies reaches the Mac's clipboard.
 
 ### One MCP for every host
 
