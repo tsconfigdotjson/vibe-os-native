@@ -511,8 +511,9 @@ struct ProfileRow: View {
                     LabeledContent("Model") {
                         CommitField(
                             title: "Model", value: profile.agentModel ?? "",
-                            prompt: "\(shown.kind.title)'s default", width: 220, trailing: false,
+                            prompt: "\(shown.kind.title)'s default", width: 220,
                             help: "As \(shown.kind.title)'s own --model takes it. Empty for its default.",
+                            trailing: false,
                             isValid: {
                                 let name = $0.trimmingCharacters(in: .whitespaces)
                                 return name.isEmpty || isValidAgentModel(name)
