@@ -10,12 +10,13 @@
 //! VibeOS.app adds its own permission to control Terminal, which only the app
 //! can see.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use vibe_core::keychain;
 use vibe_core::model::{AgentKind, CheckId, CheckState, GhState};
@@ -67,8 +68,9 @@ pub trait HostChecks: Send + Sync + fmt::Debug {
     }
     /// What that install prints when asked for its models
     /// (`vibe_env::codex::MODELS_ARGS`, or Antigravity's), whatever it exits
-    /// with: read by the same module's `read_models`.
-    fn own_models(&self, kind: AgentKind) -> Result<String, String> {
+    /// with: read by the same module's `read_models`. `env` is what the owner
+    /// set for agents of that kind, which it's asked with too.
+    fn own_models(&self, kind: AgentKind, _env: &[(String, String)]) -> Result<Listing, String> {
         Err(format!(
             "{} isn't installed, or your login shell can't find it",
             kind.title()
@@ -91,6 +93,98 @@ pub trait HostChecks: Send + Sync + fmt::Debug {
     /// Whether a `claude` is here at all, whether or not it runs. One that doesn't is
     /// the owner's to look at: VibeOS doesn't put another beside it.
     fn claude_found(&self) -> bool;
+}
+
+/// What a program printed when asked for a list, each stream apart: a warning
+/// on one can't land in the middle of what's read from the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub stdout: String,
+    pub stderr: String,
+    /// Whether it exited with 0.
+    pub ok: bool,
+}
+
+/// How much of a listing is kept. Codex's catalog is a megabyte on one line,
+/// each model with its whole prompt, and grows with every model.
+const LISTING_MAX: usize = 32 << 20;
+
+/// How long a list found good is given again, for as long as the program and
+/// what it's asked with stay the same.
+const LISTING_KEPT: Duration = Duration::from_secs(10 * 60);
+
+/// Runs `argv` to its end in a process group of its own, with `env` on top of
+/// this process's, and gives what it printed, up to [`LISTING_MAX`] a stream:
+/// the rest is read and dropped, so it's never left blocked on a full pipe.
+/// Past `timeout` it's killed with everything it started.
+pub fn run_listing(
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<Listing, String> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("can't run {}: {e}", argv[0]))?;
+    fn keep(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let (mut kept, mut chunk) = (Vec::new(), vec![0u8; 64 * 1024]);
+            while let Ok(n) = from.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                let room = LISTING_MAX.saturating_sub(kept.len()).min(n);
+                kept.extend_from_slice(&chunk[..room]);
+            }
+            String::from_utf8_lossy(&kept).into_owned()
+        })
+    }
+    let stdout = keep(child.stdout.take().expect("piped"));
+    let stderr = keep(child.stderr.take().expect("piped"));
+    let group = -(child.id() as libc::pid_t);
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => break None,
+        }
+    };
+    // Whatever it left running holds the pipes open: gone too, either way.
+    // SAFETY: a signal to the group made for this child, which is still unreaped
+    // or was reaped just now, so its id isn't another's yet.
+    unsafe { libc::kill(group, libc::SIGKILL) };
+    if status.is_none() {
+        let _ = child.wait();
+    }
+    let (stdout, stderr) = (
+        stdout.join().unwrap_or_default(),
+        stderr.join().unwrap_or_default(),
+    );
+    match status {
+        Some(status) => Ok(Listing {
+            stdout,
+            stderr,
+            ok: status.success(),
+        }),
+        None => Err(format!(
+            "{} didn't finish in {}s",
+            argv.join(" "),
+            timeout.as_secs()
+        )),
+    }
 }
 
 /// An agent of the owner's own installing, as found on a host.
@@ -423,18 +517,47 @@ impl HostChecks for Machine {
         })
     }
 
-    fn own_models(&self, kind: AgentKind) -> Result<String, String> {
+    fn own_models(&self, kind: AgentKind, env: &[(String, String)]) -> Result<Listing, String> {
+        type Kept = (Option<SystemTime>, Vec<(String, String)>, Instant, Listing);
+        static LISTS: Mutex<BTreeMap<PathBuf, Kept>> = Mutex::new(BTreeMap::new());
         let (program, title) = (kind.program(), kind.title());
         let path = self.which(program).ok_or(format!(
             "{title} isn't installed, or your login shell can't find it"
         ))?;
-        let at = path.to_string_lossy();
         let args: &[&str] = match kind {
             AgentKind::Antigravity => vibe_env::antigravity::MODELS_ARGS,
             _ => vibe_env::codex::MODELS_ARGS,
         };
-        self.run(&[&[at.as_ref()], args].concat())
-            .map(|(_, text)| text)
+        let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        // One at a time: whoever asked meanwhile gets the same answer, and
+        // a row for every profile doesn't start a program each.
+        let mut lists = lock(&LISTS);
+        if let Some((seen, with, at, listing)) = lists.get(&path)
+            && *seen == changed
+            && with == env
+            && at.elapsed() < LISTING_KEPT
+        {
+            return Ok(listing.clone());
+        }
+        let mut argv = vec![path.to_string_lossy().into_owned()];
+        argv.extend(args.iter().map(|a| (*a).to_owned()));
+        let mut all = vec![
+            ("HOME".to_owned(), self.home.to_string_lossy().into_owned()),
+            ("PATH".to_owned(), self.path()),
+            ("NO_COLOR".to_owned(), "1".to_owned()),
+        ];
+        all.extend(env.iter().cloned());
+        let listing = run_listing(&argv, &all, &self.home, COMMAND_TIMEOUT)?;
+        // Only one that worked is kept: signed out, it's asked again.
+        if listing.ok && !listing.stdout.trim().is_empty() {
+            lists.insert(
+                path,
+                (changed, env.to_vec(), Instant::now(), listing.clone()),
+            );
+        } else {
+            lists.remove(&path);
+        }
+        Ok(listing)
     }
 
     fn pi(&self) -> Result<(PathBuf, String), String> {
@@ -618,15 +741,19 @@ impl HostChecks for FixedChecks {
         self.pi.clone()
     }
     /// A Codex that lists two, as a real one prints them, and no Antigravity.
-    fn own_models(&self, kind: AgentKind) -> Result<String, String> {
+    fn own_models(&self, kind: AgentKind, _: &[(String, String)]) -> Result<Listing, String> {
         match kind {
-            AgentKind::Codex => Ok(concat!(
+            AgentKind::Codex => Ok(Listing {
+                ok: true,
+                stderr: String::new(),
+                stdout: concat!(
                 r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","#,
                 r#""description":"Our most capable and intuitive model.","visibility":"list"},"#,
                 r#"{"slug":"gpt-6-luna","display_name":"GPT-6-Luna","visibility":"list"},"#,
                 r#"{"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide"}]}"#
             )
-            .to_owned()),
+            .to_owned(),
+            }),
             _ => Err(format!(
                 "{} isn't installed, or your login shell can't find it",
                 kind.title()
@@ -1250,7 +1377,7 @@ impl crate::core::Core {
         use vibe_core::rpc::{AgentModels, ErrorCode, ErrorObject};
         self.host(p.host.as_deref())?;
         let agent = p.agent;
-        if agent.runs_in_vms() {
+        if !matches!(agent, AgentKind::Codex | AgentKind::Antigravity) {
             return Err(ErrorObject {
                 code: ErrorCode::InvalidParams.code(),
                 message: format!(
@@ -1261,12 +1388,33 @@ impl crate::core::Core {
             });
         }
         let checks = self.checks.clone();
+        // Asked as its agents are started: with what the owner set for them.
+        let file = self.layout.agent_env_file(agent);
         let read = tokio::task::spawn_blocking(move || {
-            let said = checks.own_models(agent)?;
-            match agent {
-                AgentKind::Antigravity => vibe_env::antigravity::read_models(&said),
-                _ => vibe_env::codex::read_models(&said),
-            }
+            let env = match &file {
+                Some(file) => vibe_env::pi::read_env_file(file)?,
+                None => Vec::new(),
+            };
+            let said = checks.own_models(agent, &env)?;
+            let read = match agent {
+                AgentKind::Antigravity => vibe_env::antigravity::read_models(&said.stdout),
+                _ => vibe_env::codex::read_models(&said.stdout),
+            };
+            // With no list, why is what the program last said, if it said.
+            read.map_err(|why| {
+                [&said.stderr, &said.stdout]
+                    .into_iter()
+                    .flat_map(|text| text.lines().rev())
+                    .map(str::trim)
+                    .find(|l| !l.is_empty() && l.len() <= 400)
+                    .map_or(why, |l| l.trim_start_matches("Error: ").to_owned())
+            })
+            .map(|mut models| {
+                // Listed twice, it's one model.
+                let mut seen = std::collections::BTreeSet::new();
+                models.retain(|m| seen.insert(m.id.clone()));
+                models
+            })
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
@@ -1291,6 +1439,41 @@ impl crate::core::Core {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    /// Codex's catalog is a megabyte on a line and growing: all of a longer
+    /// one is read, apart from what's said beside it, and one that never ends
+    /// is stopped.
+    #[test]
+    fn a_long_listing_is_read_whole_and_apart_from_its_warnings() {
+        let sh = |script: &str, secs| {
+            let argv = ["sh", "-c", script].map(str::to_owned);
+            let env = [("VIBE_SAID".to_owned(), "a warning".to_owned())];
+            run_listing(&argv, &env, Path::new("/"), Duration::from_secs(secs))
+        };
+        let long = r#"echo "$VIBE_SAID" >&2; printf '{"models":[{"slug":"m","pad":"';
+                      head -c 3000000 /dev/zero | tr '\0' a; echo "$VIBE_SAID" >&2;
+                      printf '"},{"slug":"n"}]}\n'"#;
+        let said = sh(long, 30).unwrap();
+        assert!(said.ok && said.stdout.len() > 3_000_000);
+        assert_eq!(said.stderr, "a warning\na warning\n");
+        let models = vibe_env::codex::read_models(&said.stdout).unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["m", "n"]
+        );
+        let failed = sh("echo 'Error: Please sign in.' >&2; exit 1", 30).unwrap();
+        assert!(!failed.ok && failed.stdout.is_empty());
+        assert_eq!(failed.stderr, "Error: Please sign in.\n");
+        // Left running by what was asked, or never done: stopped either way.
+        let began = std::time::Instant::now();
+        assert!(sh("sleep 60 & echo done", 30).unwrap().ok);
+        assert!(
+            sh("sleep 60", 1)
+                .unwrap_err()
+                .contains("didn't finish in 1s")
+        );
+        assert!(began.elapsed() < Duration::from_secs(20));
+    }
 
     #[test]
     fn pmset_says_when_the_mac_sleeps() {

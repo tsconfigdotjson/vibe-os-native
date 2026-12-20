@@ -162,6 +162,8 @@ struct AgentModelPicker: View {
     }
 
     private func load() async {
+        // Another agent's list, from before the profile's agent changed, isn't this one's.
+        if list?.agent != kind { list = nil }
         loading = true
         defer { loading = false }
         do {
