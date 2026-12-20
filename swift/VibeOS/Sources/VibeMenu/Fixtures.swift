@@ -94,6 +94,22 @@ public final class FixtureDaemon: DaemonConnection, @unchecked Sendable {
                     ],
                 ],
             ]
+        case AgentModelsGet.name:
+            let agent = params["agent"] as? String ?? "codex"
+            let models: [[String: Any]] =
+                agent == "antigravity"
+                ? [
+                    ["id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"],
+                    ["id": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"],
+                ]
+                : [
+                    [
+                        "id": "gpt-6.3-astra", "name": "GPT-6.3-Astra",
+                        "description": "Our most capable and intuitive model.",
+                    ],
+                    ["id": "gpt-6-luna", "name": "GPT-6-Luna"],
+                ]
+            return ["host": host, "agent": agent, "models": models]
         case PiStatusGet.name, PiInstall.name, PiForget.name:
             // As the doctor's Pi check says of this Mac.
             if scenario == .firstRun || scenario == .freshMac {

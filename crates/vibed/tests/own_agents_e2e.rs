@@ -458,3 +458,37 @@ async fn a_real_antigravity_answers_in_auto_mode() {
     };
     answers_in_auto_mode(&world(AgentKind::Antigravity, agy, Mode::Auto).await).await;
 }
+
+/// What `agents.models` reads is what the real programs print: Codex's catalog,
+/// with no login, and Antigravity's lines, or its saying it's signed out.
+#[test]
+fn the_real_ones_list_their_models_as_read() {
+    let said = |program: &std::path::Path, args: &[&str], home: &std::path::Path| {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .env("HOME", home)
+            .env("CODEX_HOME", home.join("codex"))
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        )
+    };
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join("codex")).unwrap();
+    if let Some(codex) = binary("codex", "VIBE_TEST_CODEX_BIN") {
+        let text = said(&codex, vibe_env::codex::MODELS_ARGS, home.path());
+        let models = vibe_env::codex::read_models(&text).unwrap();
+        assert!(!models.is_empty(), "{text:.400}");
+        assert!(models.iter().all(|m| !m.id.is_empty()));
+    }
+    if let Some(agy) = binary("agy", "VIBE_TEST_AGY_BIN") {
+        let text = said(&agy, vibe_env::antigravity::MODELS_ARGS, home.path());
+        match vibe_env::antigravity::read_models(&text) {
+            Ok(models) => assert!(!models.is_empty()),
+            Err(why) => assert!(why.contains("sign in"), "{why}"),
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "With no Antigravity to ask, there's no list, and why is said: a model can still be typed.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 181,
+    "method": "agents.models",
+    "params": {
+      "agent": "antigravity"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 181,
+    "result": {
+      "agent": "antigravity",
+      "error": "Antigravity isn't installed, or your login shell can't find it",
+      "host": "local"
+    }
+  }
+}

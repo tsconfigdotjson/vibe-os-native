@@ -65,6 +65,15 @@ pub trait HostChecks: Send + Sync + fmt::Debug {
             kind.title()
         ))
     }
+    /// What that install prints when asked for its models
+    /// (`vibe_env::codex::MODELS_ARGS`, or Antigravity's), whatever it exits
+    /// with: read by the same module's `read_models`.
+    fn own_models(&self, kind: AgentKind) -> Result<String, String> {
+        Err(format!(
+            "{} isn't installed, or your login shell can't find it",
+            kind.title()
+        ))
+    }
     /// Minutes of idleness before the system sleeps, `Some(0)` for never;
     /// `None` where there's nothing to check, as on a Linux host.
     fn system_sleep(&self) -> Result<Option<u32>, String>;
@@ -414,6 +423,20 @@ impl HostChecks for Machine {
         })
     }
 
+    fn own_models(&self, kind: AgentKind) -> Result<String, String> {
+        let (program, title) = (kind.program(), kind.title());
+        let path = self.which(program).ok_or(format!(
+            "{title} isn't installed, or your login shell can't find it"
+        ))?;
+        let at = path.to_string_lossy();
+        let args: &[&str] = match kind {
+            AgentKind::Antigravity => vibe_env::antigravity::MODELS_ARGS,
+            _ => vibe_env::codex::MODELS_ARGS,
+        };
+        self.run(&[&[at.as_ref()], args].concat())
+            .map(|(_, text)| text)
+    }
+
     fn pi(&self) -> Result<(PathBuf, String), String> {
         let pi = match &self.pi {
             Some(p) => p.clone(),
@@ -593,6 +616,22 @@ impl HostChecks for FixedChecks {
     }
     fn pi(&self) -> Result<(PathBuf, String), String> {
         self.pi.clone()
+    }
+    /// A Codex that lists two, as a real one prints them, and no Antigravity.
+    fn own_models(&self, kind: AgentKind) -> Result<String, String> {
+        match kind {
+            AgentKind::Codex => Ok(concat!(
+                r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","#,
+                r#""description":"Our most capable and intuitive model.","visibility":"list"},"#,
+                r#"{"slug":"gpt-6-luna","display_name":"GPT-6-Luna","visibility":"list"},"#,
+                r#"{"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide"}]}"#
+            )
+            .to_owned()),
+            _ => Err(format!(
+                "{} isn't installed, or your login shell can't find it",
+                kind.title()
+            )),
+        }
     }
     fn system_sleep(&self) -> Result<Option<u32>, String> {
         self.system_sleep.clone()
@@ -1199,6 +1238,52 @@ fn no_claude_login(unseen: bool) -> Result<String, String> {
         ))
     } else {
         Err("Claude Code isn't signed in".into())
+    }
+}
+
+impl crate::core::Core {
+    /// `agents.models`: what this host's own Codex or Antigravity lists.
+    pub async fn agent_models(
+        &self,
+        p: vibe_core::rpc::AgentModelsParams,
+    ) -> Result<vibe_core::rpc::AgentModels, vibe_core::rpc::ErrorObject> {
+        use vibe_core::rpc::{AgentModels, ErrorCode, ErrorObject};
+        self.host(p.host.as_deref())?;
+        let agent = p.agent;
+        if agent.runs_in_vms() {
+            return Err(ErrorObject {
+                code: ErrorCode::InvalidParams.code(),
+                message: format!(
+                    "Invalid params: {} has no list to ask for here: only codex and antigravity do",
+                    agent.title()
+                ),
+                data: None,
+            });
+        }
+        let checks = self.checks.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let said = checks.own_models(agent)?;
+            match agent {
+                AgentKind::Antigravity => vibe_env::antigravity::read_models(&said),
+                _ => vibe_env::codex::read_models(&said),
+            }
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        let (models, error) = match read {
+            Ok(models) if !models.is_empty() => (models, None),
+            Ok(_) => (
+                Vec::new(),
+                Some(format!("{} lists no models", agent.title())),
+            ),
+            Err(why) => (Vec::new(), Some(vibe_core::model::clean_alert(&why))),
+        };
+        Ok(AgentModels {
+            host: vibe_core::model::LOCAL_HOST.to_owned(),
+            agent,
+            models,
+            error,
+        })
     }
 }
 

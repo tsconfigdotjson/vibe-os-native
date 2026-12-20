@@ -43,6 +43,39 @@ pub const INSTALL_HINT: &str =
 /// `--add-dir`.
 pub const SERVICES_DIR: &str = "agy-services";
 
+/// What lists its models: a line each, its id, a tab, then its name.
+pub const MODELS_ARGS: &[&str] = &["models"];
+
+/// The models in what [`MODELS_ARGS`] printed, in Antigravity's order: every
+/// line that is an id, a tab and a name, where the id is safe to give back
+/// as one argument. What it says while it fetches has no tab.
+pub fn read_models(output: &str) -> Result<Vec<vibe_core::rpc::AgentModel>, String> {
+    use vibe_core::model::{AgentKind, clean_alert, validate_agent_model};
+    let models: Vec<_> = output
+        .lines()
+        .filter_map(|line| {
+            let (id, name) = line.split_once('\t')?;
+            let (id, name) = (id.trim(), clean_alert(name.trim()));
+            validate_agent_model(AgentKind::Antigravity, id).ok()?;
+            Some(vibe_core::rpc::AgentModel {
+                id: id.to_owned(),
+                name: Some(name).filter(|n| !n.is_empty() && n != id),
+                description: None,
+            })
+        })
+        .collect();
+    if models.is_empty() {
+        // Why, as it said it: signed out, most likely.
+        let said = output
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("Antigravity gave no list of models");
+        return Err(said.trim_start_matches("Error: ").to_owned());
+    }
+    Ok(models)
+}
+
 /// Where Antigravity keeps its state for one agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AntigravityHome {
@@ -211,6 +244,23 @@ mod tests {
     use super::*;
 
     const ID: &str = "98123912-21e4-4b33-88de-8b8164d74ade";
+
+    #[test]
+    fn its_list_of_models_is_read_by_the_tab() {
+        let said = "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n\
+                    gemini-4-neon-low\tGemini 4 Neon (Low)\n--help\tNo\nbare\tbare\n";
+        let models = read_models(said).unwrap();
+        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gemini-4-neon-high", "gemini-4-neon-low", "bare"]);
+        assert_eq!(models[0].name.as_deref(), Some("Gemini 4 Neon (High)"));
+        assert_eq!(models[2].name, None, "a name that's only its id");
+        // Signed out, it says why and lists nothing.
+        let out = "Fetching available models...\nError: Please sign in to view available models.";
+        assert_eq!(
+            read_models(out).unwrap_err(),
+            "Please sign in to view available models."
+        );
+    }
 
     #[test]
     fn a_conversation_is_found_by_where_it_ran() {

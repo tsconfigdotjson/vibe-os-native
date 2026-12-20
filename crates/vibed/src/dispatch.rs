@@ -6,17 +6,17 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use vibe_core::rpc::{ACCEPTS_CALLS, TUNNEL_METHODS};
 use vibe_core::rpc::{
-    AgentsCheck, AgentsDelete, AgentsInterrupt, AgentsList, AgentsMessages, AgentsOutput,
-    AgentsSend, AgentsStart, DoctorCheckGet, DoctorFix, ErrorCode, ErrorObject, Event,
-    EventsSubscribe, GhStatusGet, Hello, HelloParams, HelloResult, HostsAdd, HostsAdmin, HostsList,
-    HostsRemove, HostsUpgrade, Id, KeysCreate, KeysList, KeysRevoke, KeysSync, KeysVerify,
-    LimitsGet, LimitsSet, McpGet, McpServeGet, McpServeSet, McpSet, Method, PROTOCOL_VERSION,
-    PiForget, PiInstall, PiModelsGet, PiStatusGet, ProfilesCreate, ProfilesDelete, ProfilesList,
-    ProfilesUpdate, ProjectsAdd, ProjectsList, ProjectsRemove, ProtocolMismatchData, Request,
-    Response, ServicesAudit, ServicesComplete, ServicesConnect, ServicesDisconnect, ServicesFollow,
-    ServicesList, ServicesOverview, ServicesSet, ServicesToken, SessionsAttach, SessionsList,
-    Subscribed, ToolboxClose, ToolboxLoginsGet, ToolboxOpen, ToolboxRebuild, ToolboxStatusGet,
-    ToolboxUpdate, TunnelPrepare,
+    AgentModelsGet, AgentsCheck, AgentsDelete, AgentsInterrupt, AgentsList, AgentsMessages,
+    AgentsOutput, AgentsSend, AgentsStart, DoctorCheckGet, DoctorFix, ErrorCode, ErrorObject,
+    Event, EventsSubscribe, GhStatusGet, Hello, HelloParams, HelloResult, HostsAdd, HostsAdmin,
+    HostsList, HostsRemove, HostsUpgrade, Id, KeysCreate, KeysList, KeysRevoke, KeysSync,
+    KeysVerify, LimitsGet, LimitsSet, McpGet, McpServeGet, McpServeSet, McpSet, Method,
+    PROTOCOL_VERSION, PiForget, PiInstall, PiModelsGet, PiStatusGet, ProfilesCreate,
+    ProfilesDelete, ProfilesList, ProfilesUpdate, ProjectsAdd, ProjectsList, ProjectsRemove,
+    ProtocolMismatchData, Request, Response, ServicesAudit, ServicesComplete, ServicesConnect,
+    ServicesDisconnect, ServicesFollow, ServicesList, ServicesOverview, ServicesSet, ServicesToken,
+    SessionsAttach, SessionsList, Subscribed, ToolboxClose, ToolboxLoginsGet, ToolboxOpen,
+    ToolboxRebuild, ToolboxStatusGet, ToolboxUpdate, TunnelPrepare,
 };
 
 use crate::core::Core;
@@ -318,6 +318,9 @@ async fn call(
         PiForget::NAME => encode_result(core.pi_forget(decode::<PiForget>(params)?).await),
         PiInstall::NAME => encode_result(core.pi_install(decode::<PiInstall>(params)?).await),
         PiModelsGet::NAME => encode_result(core.pi_models(decode::<PiModelsGet>(params)?).await),
+        AgentModelsGet::NAME => {
+            encode_result(core.agent_models(decode::<AgentModelsGet>(params)?).await)
+        }
         DoctorCheckGet::NAME => {
             decode::<DoctorCheckGet>(params)?;
             encode_result(Ok(core.doctor().await))

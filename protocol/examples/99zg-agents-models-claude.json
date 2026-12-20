@@ -1,0 +1,19 @@
+{
+  "description": "Claude Code's models are the contract's own and Pi's are pi.models, so a list of either is refused.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 182,
+    "method": "agents.models",
+    "params": {
+      "agent": "claude"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 182,
+    "error": {
+      "code": -32602,
+      "message": "Invalid params: Claude Code has no list to ask for here: only codex and antigravity do"
+    }
+  }
+}
