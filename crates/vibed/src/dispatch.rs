@@ -468,12 +468,12 @@ mod tests {
     #[test]
     fn hello_reports_the_daemon() {
         let r = reply(
-            r#"{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"client":"t","protocol":2}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"client":"t","protocol":3}}"#,
         );
         assert_eq!(
             r,
             Some(json!({"jsonrpc": "2.0", "id": 1, "result": {
-                "daemon": "vibed", "version": "9.9.9", "protocol": 2,
+                "daemon": "vibed", "version": "9.9.9", "protocol": 3,
                 "os": "linux", "arch": "x86_64", "pid": 1}}))
         );
     }
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn unknown_param_fields_are_invalid_params() {
-        let r = reply(r#"{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"client":"t","protocol":2,"x":0}}"#)
+        let r = reply(r#"{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"client":"t","protocol":3,"x":0}}"#)
             .unwrap();
         assert_eq!(r["error"]["code"], -32602);
     }
@@ -572,7 +572,7 @@ mod tests {
             .unwrap();
         let hello = |client: &str| {
             format!(
-                r#"{{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{{"client":"{client}","protocol":2}}}}"#
+                r#"{{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{{"client":"{client}","protocol":3}}}}"#
             )
         };
         for (client, limit) in [

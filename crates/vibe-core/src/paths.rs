@@ -241,6 +241,19 @@ impl Layout {
         self.config_dir().join("pi.env")
     }
 
+    /// Where the owner names what agents of `kind` get in their environment,
+    /// on purpose: `pi.env`, `codex.env`, `antigravity.env`. None for Claude,
+    /// which starts from `vibed`'s own.
+    pub fn agent_env_file(&self, kind: crate::model::AgentKind) -> Option<PathBuf> {
+        use crate::model::AgentKind;
+        match kind {
+            AgentKind::Claude => None,
+            AgentKind::Pi => Some(self.pi_env_file()),
+            AgentKind::Codex => Some(self.config_dir().join("codex.env")),
+            AgentKind::Antigravity => Some(self.config_dir().join("antigravity.env")),
+        }
+    }
+
     /// The package caches `linux` agents share, one directory per tool.
     pub fn cache_dir(&self) -> PathBuf {
         self.home.join("VibeOS/cache")

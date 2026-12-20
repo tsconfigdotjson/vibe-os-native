@@ -398,26 +398,26 @@ let swiftErrorData: [RPCErrorCode: String] = [.protocolMismatch: "ProtocolMismat
 
     @Test func piModelsAreDecidedAsVibedDecidesThem() throws {
         let cases = try #require(
-            try loadJSON(protocolDir.appendingPathComponent("pi-models.json")) as? [String: Any])
+            try loadJSON(protocolDir.appendingPathComponent("agent-models.json")) as? [String: Any])
         let accepted = try #require(cases["accepted"] as? [String])
         let refused = try #require(cases["refused"] as? [String])
         #expect(!accepted.isEmpty && !refused.isEmpty)
         for model in accepted {
-            #expect(isValidPiModel(model), "\(model)")
+            #expect(isValidAgentModel(model), "\(model)")
         }
         for model in refused {
-            #expect(!isValidPiModel(model), "\(model)")
+            #expect(!isValidAgentModel(model), "\(model)")
         }
         // The cap, in bytes.
         let longest = String(repeating: "x", count: 200)
-        #expect(isValidPiModel(longest))
-        #expect(!isValidPiModel(longest + "x"))
-        #expect(!isValidPiModel(String(longest.dropFirst()) + "é"))
+        #expect(isValidAgentModel(longest))
+        #expect(!isValidAgentModel(longest + "x"))
+        #expect(!isValidAgentModel(String(longest.dropFirst()) + "é"))
         // What's refused says why, and only that is.
-        #expect(piModelProblem("openai/gpt-5") == nil)
-        #expect(piModelProblem("-x")?.contains("-") == true)
-        #expect(piModelProblem("a b")?.contains("spaces") == true)
-        #expect(piModelProblem(longest + "x")?.contains("200") == true)
+        #expect(agentModelProblem("openai/gpt-5") == nil)
+        #expect(agentModelProblem("-x")?.contains("-") == true)
+        #expect(agentModelProblem("a b")?.contains("spaces") == true)
+        #expect(agentModelProblem(longest + "x")?.contains("200") == true)
     }
 
     @Test func examplesRoundTripThroughTheTypes() throws {

@@ -1149,6 +1149,23 @@ s_pi_e2e() {
   [ -f "$marker/pi_e2e" ] || { echo "pi_e2e was skipped, not run"; return 1; }
 }
 
+# Real Codex and real Antigravity, on a mock model, with no login. They're the
+# owner's own installs, which VibeOS neither pins nor fetches, so this runs
+# the ones it's given: VIBE_TEST_CODEX_BIN, VIBE_TEST_AGY_BIN, or both. With
+# neither it says so and passes, as there's nothing here to check them against.
+s_own_agents_e2e() {
+  local marker="$WORK/own-marker"
+  if [ -z "${VIBE_TEST_CODEX_BIN:-}" ] && [ -z "${VIBE_TEST_AGY_BIN:-}" ]; then
+    echo "not run: set VIBE_TEST_CODEX_BIN and VIBE_TEST_AGY_BIN to a codex and an agy"
+    return 0
+  fi
+  rm -rf "$marker"
+  VIBE_TEST_OWN_MARKER="$marker" \
+    cargo test -p vibed --locked --test own_agents_e2e -- --nocapture
+  [ -z "${VIBE_TEST_CODEX_BIN:-}" ] || [ -f "$marker/codex" ] || { echo "codex was skipped, not run"; return 1; }
+  [ -z "${VIBE_TEST_AGY_BIN:-}" ] || [ -f "$marker/antigravity" ] || { echo "antigravity was skipped, not run"; return 1; }
+}
+
 s_live_contract() {
   local log="$WORK/live-vibed.log" marker="$WORK/live-marker"
   start_vibed "$WORK/live/run/vibed.sock" "$log"
@@ -1586,6 +1603,7 @@ step agents "agents start, outlive vibed, and delete to nothing but the branch" 
 step mcp "MCP: no key refused; VibeOS's round over vibe mcp, start to delete" s_mcp build
 step services-claude "shared MCP services: real Claude Code through the shim, to a stand-in" s_services_claude build
 step pi-e2e "real Pi on a mock model: first prompt, a shared service, send, interrupt, sleep, resume" s_pi_e2e build
+step own-agents-e2e "real Codex and Antigravity on a mock model, if given: first prompt, a shared service, send, interrupt, sleep, resume" s_own_agents_e2e build
 step linux-host "a Linux host over SSH: install, link, an agent via MCP, a pulled network" s_linux_host build
 step real-host "a real Linux server over SSH (VIBE_TEST_LINUX_HOST), its cgroups too" s_real_host build
 step cgroups "the Linux host's backend: conformance on real cgroups, a memory hog, an agent" s_cgroups build

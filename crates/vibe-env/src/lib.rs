@@ -18,6 +18,10 @@
 //! - [`pi`], the same for Pi, and how it's started: its args, the allowlist
 //!   its environment is built from, and the one login every agent shares;
 //!   [`pi_release`] downloads it, checksummed;
+//! - [`codex`] and [`antigravity`], the same for OpenAI's Codex CLI and
+//!   Google's Antigravity CLI: where each keeps its sessions, and the
+//!   arguments that start one and go back to it, with nothing of the
+//!   owner's written;
 //! - [`native`], what backends whose agents run natively share;
 //! - [`macos`], the `macos` backend: native agents under a resource
 //!   governor, whose decisions are [`governor`]'s;
@@ -34,8 +38,10 @@
 //!   `vibe-guest`, PID 1 inside it; [`images`] keeps the disks they boot,
 //!   and [`toolbox`] makes new template and Linux home versions.
 
+pub mod antigravity;
 pub mod cgroups;
 pub mod claude;
+pub mod codex;
 pub mod conformance;
 pub mod disk;
 pub mod ext4;
@@ -66,7 +72,9 @@ use serde::{Deserialize, Serialize};
 use vibe_core::limits::HostLimits;
 use vibe_core::model::AgentKind;
 
+pub use antigravity::AntigravityHome;
 pub use claude::ClaudeHome;
+pub use codex::CodexHome;
 pub use pi::PiHome;
 
 /// Why a backend couldn't do something, in a sentence for the owner.
@@ -191,21 +199,40 @@ pub struct AgentSpec {
 pub enum AgentHome {
     Claude(ClaudeHome),
     Pi(PiHome),
+    Codex(CodexHome),
+    Antigravity(AntigravityHome),
 }
 
 impl AgentHome {
+    /// The owner's own state for `kind` on this machine, under `home`, as an
+    /// agent that runs natively in `worktree` uses it.
+    pub fn user(kind: AgentKind, home: &std::path::Path, worktree: &std::path::Path) -> AgentHome {
+        match kind {
+            AgentKind::Claude => AgentHome::Claude(ClaudeHome::user(home)),
+            AgentKind::Pi => AgentHome::Pi(PiHome::user(pi::own_dir(home), worktree)),
+            AgentKind::Codex => AgentHome::Codex(CodexHome::user(home)),
+            AgentKind::Antigravity => AgentHome::Antigravity(AntigravityHome::user(home)),
+        }
+    }
+
     pub fn kind(&self) -> AgentKind {
         match self {
             AgentHome::Claude(_) => AgentKind::Claude,
             AgentHome::Pi(_) => AgentKind::Pi,
+            AgentHome::Codex(_) => AgentKind::Codex,
+            AgentHome::Antigravity(_) => AgentKind::Antigravity,
         }
     }
 
-    /// The directory of the transcripts of sessions run in `worktree`.
+    /// Where the transcripts of sessions run in `worktree` are looked for:
+    /// Claude's and Pi's directory of them; for Codex, all its sessions, by
+    /// day; for Antigravity, all its conversations' folders.
     pub fn transcripts_dir(&self, worktree: &std::path::Path) -> PathBuf {
         match self {
             AgentHome::Claude(c) => c.project_dir(worktree),
             AgentHome::Pi(p) => p.sessions.clone(),
+            AgentHome::Codex(c) => c.sessions(),
+            AgentHome::Antigravity(a) => a.brain(),
         }
     }
 
@@ -215,24 +242,66 @@ impl AgentHome {
         match self {
             AgentHome::Claude(c) => c.transcript(worktree, session_id).is_file(),
             AgentHome::Pi(p) => p.transcript(session_id).is_some(),
+            AgentHome::Codex(c) => c.transcript(session_id).is_some(),
+            AgentHome::Antigravity(a) => a.transcript(session_id).is_some_and(|t| t.is_file()),
         }
     }
 
     /// Pre-fills its state so it opens straight to its prompt in `worktree`.
+    /// Codex and Antigravity are told what they need on their command lines,
+    /// so nothing of theirs is written.
     pub fn prefill(&self, worktree: &std::path::Path, bypass: bool) -> io::Result<()> {
         match self {
             AgentHome::Claude(c) => c.prefill(worktree, bypass),
             AgentHome::Pi(p) => p.prefill(),
+            AgentHome::Codex(_) | AgentHome::Antigravity(_) => Ok(()),
         }
     }
 
-    /// Forgets `worktree`, and what's the agent's alone.
+    /// Forgets `worktree`, and what's the agent's alone. Codex's sessions and
+    /// Antigravity's conversations are the owner's history, in the owner's own
+    /// directory among the owner's own: they stay, as a session of the owner's
+    /// own would.
     pub fn forget(&self, worktree: &std::path::Path) -> io::Result<()> {
         match self {
             AgentHome::Claude(c) => c.forget(worktree),
             AgentHome::Pi(p) => p.forget(),
+            AgentHome::Codex(_) | AgentHome::Antigravity(_) => Ok(()),
         }
     }
+}
+
+/// The owner's own install of `kind`, for a backend whose agents run this
+/// machine's: the first `kind.program()` that can be run in `path`, then in
+/// `~/.local/bin` under `home`, where Antigravity's installer puts `agy`
+/// whether or not the login shell's `PATH` has it. For Codex and Antigravity,
+/// which VibeOS doesn't install.
+pub fn own_program(
+    kind: AgentKind,
+    path: &str,
+    home: &std::path::Path,
+    place: &str,
+) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runs = |p: &PathBuf| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    let hint = match kind {
+        AgentKind::Codex => codex::INSTALL_HINT,
+        AgentKind::Antigravity => antigravity::INSTALL_HINT,
+        AgentKind::Claude | AgentKind::Pi => "VibeOS installs it by itself",
+    };
+    std::env::split_paths(path)
+        .chain([home.join(".local/bin")])
+        .map(|d| d.join(kind.program()))
+        .find(runs)
+        .ok_or_else(|| {
+            EnvError::new(format!(
+                "can't find {} {place} (looked for `{}` in {path}): {hint}, and sign in to it there",
+                kind.title(),
+                kind.program(),
+            ))
+        })
 }
 
 /// An agent's compartment, as its backend made it. It's plain data, kept in
@@ -261,23 +330,26 @@ impl Handle {
     pub fn claude(&self) -> Option<&ClaudeHome> {
         match &self.home {
             AgentHome::Claude(c) => Some(c),
-            AgentHome::Pi(_) => None,
+            AgentHome::Pi(_) | AgentHome::Codex(_) | AgentHome::Antigravity(_) => None,
         }
     }
 }
 
 /// How to start the agent's coding agent in a compartment. The backend knows
-/// which `claude` or `pi` to run there; this is what to run it with.
+/// which `claude`, `pi`, `codex` or `agy` to run there; this is what to run it
+/// with.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Launch {
     /// Which to run.
     pub agent: AgentKind,
     /// Its arguments, the prompt included.
     pub args: Vec<String>,
-    /// Set on top of the compartment's own environment. For Pi, on top of
-    /// only what [`pi::allowed_env`] keeps of it; `VIBE_SERVICES` here also
-    /// has its backend add the `-e` for the services' extension
-    /// ([`pi::service_args`]), as only the backend knows where that is.
+    /// Set on top of the compartment's own environment. For every agent but
+    /// Claude, on top of only what [`pi::allowed_env`] keeps of it;
+    /// `VIBE_SERVICES` here also has its backend add Pi's `-e` for the
+    /// services' extension ([`pi::service_args`]), or Antigravity's
+    /// `--add-dir` for their directory ([`antigravity::service_args`]), as
+    /// only the backend knows where those are.
     pub env: Vec<(String, String)>,
     pub cwd: PathBuf,
 }

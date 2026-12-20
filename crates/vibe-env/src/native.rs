@@ -189,15 +189,58 @@ pub fn agent_command_in(
     own: Vec<(String, String)>,
 ) -> Result<AgentCommand> {
     let mut command = vec![program.to_string_lossy().into_owned()];
-    let AgentHome::Pi(home) = &h.home else {
-        command.extend(launch.args.iter().cloned());
-        let mut env = own;
-        env.extend(launch.env.iter().cloned());
-        return Ok(AgentCommand {
-            command,
-            env,
-            clean_env: false,
-        });
+    let home = match &h.home {
+        AgentHome::Claude(_) => {
+            command.extend(launch.args.iter().cloned());
+            let mut env = own;
+            env.extend(launch.env.iter().cloned());
+            return Ok(AgentCommand {
+                command,
+                env,
+                clean_env: false,
+            });
+        }
+        AgentHome::Pi(home) => home,
+        // As Pi: what's allowed of `vibed`'s environment, and what the owner
+        // named on purpose, so no stray key is billed. Their logins are in
+        // their own directories and the keyring, not here.
+        AgentHome::Codex(home) => {
+            let mut env = pi::allowed_env(inherited);
+            env.extend(own);
+            command.extend(launch.args.iter().cloned());
+            env.extend(launch.env.iter().cloned());
+            env.push((
+                crate::codex::HOME_ENV.to_owned(),
+                home.dir.to_string_lossy().into_owned(),
+            ));
+            return Ok(AgentCommand {
+                command,
+                env,
+                clean_env: true,
+            });
+        }
+        AgentHome::Antigravity(_) => {
+            let mut env = pi::allowed_env(inherited);
+            env.extend(own);
+            command.extend(
+                crate::antigravity::service_args(&launch.env, &h.agent_dir).map_err(|e| {
+                    EnvError::new(format!("can't write Antigravity's shared services: {e}"))
+                })?,
+            );
+            command.extend(launch.args.iter().cloned());
+            env.extend(
+                launch
+                    .env
+                    .iter()
+                    .filter(|(name, _)| name != pi::SERVICES_ENV)
+                    .cloned(),
+            );
+            return Ok(AgentCommand {
+                command,
+                env,
+                clean_env: true,
+            });
+        }
     };
     let mut env = pi::allowed_env(inherited);
     env.extend(own);

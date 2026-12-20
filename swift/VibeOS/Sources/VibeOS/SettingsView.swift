@@ -470,7 +470,9 @@ struct ProfileRow: View {
 
     /// `macos` is the Mac's alone (PRD: Core concepts, Environment).
     private var environments: [AgentEnvironment] {
-        host == VibeRPC.localHost ? AgentEnvironment.allCases : [.linux]
+        guard host == VibeRPC.localHost else { return [.linux] }
+        // Codex and Antigravity run the one installed on this Mac, not in a VM.
+        return shown.kind.runsInVMs ? AgentEnvironment.allCases : [.macos]
     }
 
     var body: some View {
@@ -502,28 +504,46 @@ struct ProfileRow: View {
                         ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                } else if shown.kind != .pi {
+                    // Codex's and Antigravity's models are theirs to know: a
+                    // name as their own `--model` takes it, or none for the
+                    // one each would pick itself.
+                    LabeledContent("Model") {
+                        CommitField(
+                            title: "Model", value: profile.agentModel ?? "",
+                            prompt: "\(shown.kind.title)'s default", width: 220,
+                            help: "As \(shown.kind.title)'s own --model takes it. Empty for its default.",
+                            trailing: false,
+                            isValid: {
+                                let name = $0.trimmingCharacters(in: .whitespaces)
+                                return name.isEmpty || isValidAgentModel(name)
+                            }
+                        ) { text in
+                            await update { $0.agentModel = text.trimmingCharacters(in: .whitespaces) }
+                        }
+                    }
                 } else {
                     LabeledContent("Model") {
                         PiModelPicker(
                             model: model, host: host,
                             target: piTarget(host: host, environment: shown.environment),
-                            value: profile.piModel ?? ""
+                            value: profile.agentModel ?? ""
                         ) { chosen in
-                            await update { $0.piModel = chosen }
+                            await update { $0.agentModel = chosen }
                         }
                     }
                 }
                 // Five levels don't fit a segmented control here, so a
                 // bordered pop-up, as New Agent's are.
-                LabeledContent(shown.kind == .claude ? "Reasoning" : "Thinking") {
+                LabeledContent(shown.kind == .pi ? "Thinking" : "Reasoning") {
                     PopUp(
-                        label: shown.kind == .claude ? "Reasoning" : "Thinking",
-                        items: ReasoningLevel.allCases.map { PopUp<ReasoningLevel>.Item(title: $0.title, value: $0) },
+                        label: shown.kind == .pi ? "Thinking" : "Reasoning",
+                        items: shown.kind.reasoningLevels.map { PopUp<ReasoningLevel>.Item(title: $0.title, value: $0) },
                         selection: binding(\.reasoning, \.reasoning)
                     )
                     .frame(width: 140)
                 }
-                if shown.kind == .claude {
+                if shown.kind.hasModes {
                     Picker("Mode", selection: binding(\.mode, \.mode)) {
                         ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
@@ -666,14 +686,27 @@ struct ProfileRow: View {
                 guard kind != shown.kind else { return }
                 let onMac = kind == .pi && shown.environment == .macos
                 if onMac && !confirmPiOnMac() { return }
+                // Codex and Antigravity are this Mac's own installs: out of
+                // a VM they come, in auto mode, which asks.
+                let toMac = !kind.runsInVMs && host == VibeRPC.localHost && shown.environment != .macos
                 var next = shown
                 next.agent = kind
-                if kind == .claude { next.mode = .auto; next.piModel = nil } else { next.mode = .bypass }
+                // A model is one agent's: it doesn't go along to another.
+                next.agentModel = nil
+                // Nor a level the new one hasn't got: vibed puts it back to the usual.
+                if !kind.reasoningLevels.contains(next.reasoning) { next.reasoning = .high }
+                // A mode is one agent's too: vibed puts another's back to auto.
+                next.mode = kind == .pi ? .bypass : .auto
+                if toMac { next.environment = .macos }
                 pending = next
                 Task {
                     await update {
                         $0.agent = kind
                         if onMac { $0.mode = .bypass }
+                        if toMac {
+                            $0.environment = .macos
+                            $0.mode = .auto
+                        }
                     }
                 }
             })

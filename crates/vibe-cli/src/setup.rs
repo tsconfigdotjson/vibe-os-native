@@ -35,7 +35,7 @@ pub(crate) struct Settings {
     pub(crate) memory: Option<u64>,
     pub(crate) shared_services: Option<bool>,
     pub(crate) agent: Option<AgentKind>,
-    pub(crate) pi_model: Option<String>,
+    pub(crate) agent_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +154,8 @@ fn settings(found: &[(&str, &str)]) -> Result<Settings, String> {
             })
             .transpose()?,
         agent: parse("agent").map(|v| v.parse()).transpose()?,
-        pi_model: parse("pi-model"),
+        // `--pi-model` is what it was called when Pi was the only one.
+        agent_model: parse("agent-model").or_else(|| parse("pi-model")),
     })
 }
 
@@ -163,7 +164,7 @@ const SUBCOMMANDS: [&str; 8] = [
     "list", "ls", "create", "add", "set", "update", "delete", "rm",
 ];
 
-const PROFILE_FLAGS: [&str; 9] = [
+const PROFILE_FLAGS: [&str; 10] = [
     "host",
     "environment",
     "model",
@@ -172,6 +173,7 @@ const PROFILE_FLAGS: [&str; 9] = [
     "memory",
     "shared-services",
     "agent",
+    "agent-model",
     "pi-model",
 ];
 
@@ -401,7 +403,7 @@ pub(crate) fn describe_profile(p: &Profile) -> String {
             "{}  pi, {}, {}, {} thinking, no approvals, {}",
             p.name,
             p.environment,
-            p.pi_model.as_deref().unwrap_or("Pi's default model"),
+            p.agent_model.as_deref().unwrap_or("Pi's default model"),
             p.reasoning,
             format_size(p.memory).unwrap_or_else(|| format!("{} bytes", p.memory))
         ) + if p.shared_services {
@@ -410,11 +412,20 @@ pub(crate) fn describe_profile(p: &Profile) -> String {
             ", shared services off"
         };
     }
+    let (agent, model) = match p.agent {
+        AgentKind::Claude => (String::new(), p.model.to_string()),
+        kind => (
+            format!("{kind}, "),
+            p.agent_model
+                .clone()
+                .unwrap_or_else(|| "its default model".to_owned()),
+        ),
+    };
     format!(
-        "{}  {}, {}, {} reasoning, {} mode, {}",
+        "{}  {agent}{}, {}, {} reasoning, {} mode, {}",
         p.name,
         p.environment,
-        p.model,
+        model,
         p.reasoning,
         p.mode,
         format_size(p.memory).unwrap_or_else(|| format!("{} bytes", p.memory))
@@ -615,7 +626,7 @@ pub(crate) fn run(socket: &Path, command: Command) -> Result<(), String> {
                 memory: s.memory,
                 shared_services: s.shared_services,
                 agent: s.agent,
-                pi_model: s.pi_model,
+                agent_model: s.agent_model,
             };
             let p = client::call::<ProfilesCreate>(socket, &params, TIMEOUT).map_err(e)?;
             println!("created {}", describe_profile(&p));
@@ -639,7 +650,7 @@ pub(crate) fn run(socket: &Path, command: Command) -> Result<(), String> {
                 memory: s.memory,
                 shared_services: s.shared_services,
                 agent: s.agent,
-                pi_model: s.pi_model,
+                agent_model: s.agent_model,
             };
             let p = client::call::<ProfilesUpdate>(socket, &params, TIMEOUT).map_err(e)?;
             println!("{}", describe_profile(&p));
@@ -998,7 +1009,7 @@ mod tests {
             panic!("{c:?}");
         };
         assert_eq!(settings.agent, Some(AgentKind::Pi));
-        assert_eq!(settings.pi_model.as_deref(), Some("openai/gpt-5"));
+        assert_eq!(settings.agent_model.as_deref(), Some("openai/gpt-5"));
         assert!(Command::parse_profile(&words(&["create", "web", "x", "--agent", "gpt"])).is_err());
     }
 

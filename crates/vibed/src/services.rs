@@ -834,8 +834,17 @@ pub struct Injection {
 ///   extension reads that. Pi hands its environment on to what it starts, so the
 ///   shim finds its socket and agent as it does under Claude.
 ///
+/// - Codex takes them per launch as `-c mcp_servers.<name>=…` overrides, one
+///   a service, which add to the owner's own for that process and are
+///   written nowhere.
+/// - Antigravity has no flag for them: its backend writes them to a directory
+///   of the agent's own and adds it to the session with `--add-dir`, on finding
+///   [`SERVICES_ENV`]. Neither the owner's `mcp_config.json` nor the repo's is
+///   touched.
+///
 /// `auto_allowed` are the services the owner chose to run unasked. It's for
-/// Claude Code alone: a Pi agent is never asked anyway.
+/// Claude Code alone: a Pi agent is never asked anyway, and Codex's and
+/// Antigravity's own permission modes govern theirs.
 pub fn injection(kind: AgentKind, servers: Option<&str>, auto_allowed: &[String]) -> Injection {
     let Some(servers) = servers else {
         return Injection::default();
@@ -856,9 +865,15 @@ pub fn injection(kind: AgentKind, servers: Option<&str>, auto_allowed: &[String]
                 env: Vec::new(),
             }
         }
-        AgentKind::Pi => Injection {
+        // Antigravity has no flag for them either: its backend writes them
+        // to a directory of the agent's own, and adds that to the session.
+        AgentKind::Pi | AgentKind::Antigravity => Injection {
             args: Vec::new(),
             env: vec![(SERVICES_ENV.to_owned(), servers.to_owned())],
+        },
+        AgentKind::Codex => Injection {
+            args: vibe_env::codex::services_args(servers),
+            env: Vec::new(),
         },
     }
 }

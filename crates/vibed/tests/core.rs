@@ -394,7 +394,7 @@ async fn projects_with_agents_cannot_be_removed() {
                 starting: false,
                 shared_services: true,
                 agent: Default::default(),
-                pi_model: None,
+                agent_model: None,
             })
             .unwrap();
     }

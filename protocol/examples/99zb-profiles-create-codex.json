@@ -1,0 +1,42 @@
+{
+  "description": "A profile that runs Codex: the codex the owner installed and signed in to, which VibeOS neither installs nor signs in. On a Mac it runs in the macos environment, which is where a new one goes unless it says: it can't run in a linux VM. It keeps a mode: auto is Codex's own approve-for-me, bypass skips its approvals and sandbox. Without agent_model, Codex uses its own default.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 160,
+    "method": "profiles.create",
+    "params": {
+      "project": "app",
+      "name": "codex",
+      "agent": "codex",
+      "agent_model": "gpt-5.5",
+      "reasoning": "high"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 160,
+    "result": {
+      "agent": "codex",
+      "agent_model": "gpt-5.5",
+      "environment": "macos",
+      "memory": 4294967296,
+      "mode": "auto",
+      "model": "opus",
+      "name": "codex",
+      "reasoning": "high"
+    }
+  },
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "events.event",
+      "params": {
+        "at": "2026-10-30T12:00:00Z",
+        "host": "local",
+        "kind": "profiles.changed",
+        "project": "app",
+        "seq": 46
+      }
+    }
+  ]
+}

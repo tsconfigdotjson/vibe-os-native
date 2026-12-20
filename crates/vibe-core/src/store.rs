@@ -168,6 +168,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE hosts ADD COLUMN external_chosen TEXT;
     ALTER TABLE hosts ADD COLUMN external_seen TEXT;
     ",
+    // 10: Codex and Antigravity. A model named as its agent takes it is any
+    // agent's but Claude's now, not Pi's alone, so the column says so. What it
+    // held stays where it was.
+    "
+    ALTER TABLE profiles RENAME COLUMN pi_model TO agent_model;
+    ALTER TABLE agents RENAME COLUMN pi_model TO agent_model;
+    ",
 ];
 
 /// The schema version this build reads and writes.
@@ -258,12 +265,12 @@ pub struct AgentRecord {
     /// Which coding agent it runs, for life.
     pub agent: AgentKind,
     /// Pi's model, for one that runs Pi and whose profile named one.
-    pub pi_model: Option<String>,
+    pub agent_model: Option<String>,
 }
 
 const AGENT_COLUMNS: &str = "a.host, a.ref, p.name, a.profile, a.environment, a.model, \
      a.reasoning, a.mode, a.memory, a.worktree, a.branch, a.session_id, a.shim_socket, a.state, \
-     a.created_at, a.compartment, a.starting, a.shared_services, a.agent, a.pi_model";
+     a.created_at, a.compartment, a.starting, a.shared_services, a.agent, a.agent_model";
 
 fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRecord> {
     let memory: i64 = r.get(8)?;
@@ -289,7 +296,7 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRecord> {
         starting: r.get(16)?,
         shared_services: r.get(17)?,
         agent: parse(r, 18)?,
-        pi_model: r.get(19)?,
+        agent_model: r.get(19)?,
     })
 }
 
@@ -735,7 +742,7 @@ impl Store {
         }
         tx.execute(
             "UPDATE profiles SET name = ?3, environment = ?4, model = ?5, reasoning = ?6,
-                 mode = ?7, memory = ?8, shared_services = ?9, agent = ?10, pi_model = ?11
+                 mode = ?7, memory = ?8, shared_services = ?9, agent = ?10, agent_model = ?11
              WHERE project_id = ?1 AND name = ?2",
             params![
                 id,
@@ -748,7 +755,7 @@ impl Store {
                 memory_column(profile.memory)?,
                 profile.shared_services,
                 profile.agent.as_str(),
-                profile.pi_model,
+                profile.agent_model,
             ],
         )?;
         // Its agents are still its agents, and go by its settings at each launch.
@@ -810,7 +817,7 @@ impl Store {
         tx.execute(
             "INSERT INTO agents (host, ref, project_id, profile, environment, model, reasoning,
                  mode, memory, worktree, branch, session_id, shim_socket, state, created_at,
-                 compartment, starting, shared_services, agent, pi_model)
+                 compartment, starting, shared_services, agent, agent_model)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                  ?17, ?18, ?19, ?20)",
             params![
@@ -833,7 +840,7 @@ impl Store {
                 a.starting,
                 a.shared_services,
                 a.agent.as_str(),
-                a.pi_model,
+                a.agent_model,
             ],
         )?;
         tx.commit()?;
@@ -1249,7 +1256,7 @@ impl Store {
 }
 
 const PROFILE_COLUMNS: &str =
-    "name, environment, model, reasoning, mode, memory, shared_services, agent, pi_model";
+    "name, environment, model, reasoning, mode, memory, shared_services, agent, agent_model";
 const KEY_COLUMNS: &str = "name, prefix, created_at, last_used_at";
 const PUSHED_KEY_COLUMNS: &str = "name, prefix, created_at, last_used_at";
 
@@ -1307,7 +1314,7 @@ fn profile_exists(conn: &Connection, project_id: i64, name: &str) -> Result<bool
 fn insert_profile(conn: &Connection, project_id: i64, p: &Profile) -> Result<()> {
     conn.execute(
         "INSERT INTO profiles (project_id, name, environment, model, reasoning, mode, memory,
-             shared_services, agent, pi_model)
+             shared_services, agent, agent_model)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             project_id,
@@ -1319,7 +1326,7 @@ fn insert_profile(conn: &Connection, project_id: i64, p: &Profile) -> Result<()>
             memory_column(p.memory)?,
             p.shared_services,
             p.agent.as_str(),
-            p.pi_model,
+            p.agent_model,
         ],
     )?;
     Ok(())
@@ -1353,7 +1360,7 @@ fn profile_row(r: &Row<'_>) -> rusqlite::Result<Profile> {
         })?,
         shared_services: r.get(6)?,
         agent: parse(r, 7)?,
-        pi_model: r.get(8)?,
+        agent_model: r.get(8)?,
     })
 }
 
@@ -1431,12 +1438,12 @@ mod tests {
             )
             .unwrap();
         let old = s.profile(LOCAL_HOST, "web", "old").unwrap();
-        assert_eq!((old.agent, old.pi_model), (AgentKind::Claude, None));
+        assert_eq!((old.agent, old.agent_model), (AgentKind::Claude, None));
         assert!(!s.has_linux_pi_profile().unwrap());
 
         let pi = Profile {
             agent: AgentKind::Pi,
-            pi_model: Some("openai/gpt-5".into()),
+            agent_model: Some("openai/gpt-5".into()),
             mode: Mode::Bypass,
             ..Profile::with_defaults("pi-linux", Environment::Linux)
         };
@@ -1444,7 +1451,7 @@ mod tests {
         assert_eq!(s.profile(LOCAL_HOST, "web", "pi-linux").unwrap(), pi);
         assert!(s.has_linux_pi_profile().unwrap());
         let changed = Profile {
-            pi_model: None,
+            agent_model: None,
             ..pi.clone()
         };
         s.replace_profile(LOCAL_HOST, "web", "pi-linux", &changed)
@@ -1453,7 +1460,7 @@ mod tests {
 
         let mut a = agent("web", "quiet-amber-otter");
         a.agent = AgentKind::Pi;
-        a.pi_model = Some("openai/gpt-5".into());
+        a.agent_model = Some("openai/gpt-5".into());
         s.add_agent(&a).unwrap();
         assert_eq!(s.agent(LOCAL_HOST, "quiet-amber-otter").unwrap(), a);
     }
@@ -1479,7 +1486,7 @@ mod tests {
             starting: true,
             shared_services: true,
             agent: AgentKind::Claude,
-            pi_model: None,
+            agent_model: None,
         }
     }
 

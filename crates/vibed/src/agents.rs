@@ -204,19 +204,48 @@ pub fn claude_args(
 }
 
 /// An agent's arguments, whichever it runs: a new session on `prompt`, or with
-/// `resume`, the session it had. Pi's one `--session-id` does both.
+/// `resume`, the session it had. Pi's one `--session-id` does both. Codex and
+/// Antigravity name their own sessions: a resume goes back to the one read
+/// from their transcripts, which is what `a.session_id` holds by then.
+/// `agent_dir` is the agent's own directory, where Antigravity's shared
+/// services are.
 pub fn agent_args(
     a: &AgentRecord,
+    agent_dir: &Path,
     prompt: Option<&str>,
     resume: bool,
     offered: &[String],
 ) -> Vec<String> {
+    let worktree = Path::new(&a.worktree);
+    let bypass = a.mode == Mode::Bypass;
     match a.agent {
         AgentKind::Claude => claude_args(a, prompt, resume, offered),
         AgentKind::Pi => vibe_env::pi::args(
             &a.session_id,
-            a.pi_model.as_deref(),
+            a.agent_model.as_deref(),
             a.reasoning.as_str(),
+            prompt,
+        ),
+        AgentKind::Codex => vibe_env::codex::args(
+            worktree,
+            if resume {
+                vibe_env::codex::Session::Resume(&a.session_id)
+            } else {
+                vibe_env::codex::Session::New
+            },
+            a.agent_model.as_deref(),
+            a.reasoning.as_str(),
+            bypass,
+            offered,
+            prompt,
+        ),
+        AgentKind::Antigravity => vibe_env::antigravity::args(
+            worktree,
+            agent_dir,
+            resume.then_some(a.session_id.as_str()),
+            a.agent_model.as_deref(),
+            a.reasoning.as_str(),
+            bypass,
             prompt,
         ),
     }
@@ -874,7 +903,7 @@ impl Core {
             starting: true,
             shared_services: profile.shared_services,
             agent: profile.agent,
-            pi_model: profile.pi_model.clone(),
+            agent_model: profile.agent_model.clone(),
         };
         self.store().add_agent(&record).map_err(store_error)?;
         undo.record = Some(agent_ref.to_owned());
@@ -1040,7 +1069,7 @@ impl Core {
         record: &AgentRecord,
     ) -> Result<(), ErrorObject> {
         let env_file = vibe_env::pi::read_env_file(&self.layout.pi_env_file()).map_err(failed)?;
-        let model = record.pi_model.as_deref();
+        let model = record.agent_model.as_deref();
         let mut said = None;
         if let Some(model) = model {
             let env = self.launch_env(record)?;
@@ -1081,13 +1110,15 @@ impl Core {
         ))
     }
 
-    /// What a Pi agent gets in its environment on top of the compartment's:
-    /// git's settings, and what the owner set on purpose in `pi.env`. Claude
-    /// gets git's settings alone.
+    /// What an agent gets in its environment on top of the compartment's:
+    /// git's settings, and what the owner set on purpose for its kind, in
+    /// `pi.env`, `codex.env` or `antigravity.env`. Claude gets git's settings
+    /// alone: it starts from `vibed`'s own environment, where the others start
+    /// from an allowlist of it.
     fn launch_env(&self, record: &AgentRecord) -> Result<Vec<(String, String)>, ErrorObject> {
         let mut env = agent_env();
-        if record.agent == AgentKind::Pi {
-            env.extend(vibe_env::pi::read_env_file(&self.layout.pi_env_file()).map_err(failed)?);
+        if let Some(file) = self.layout.agent_env_file(record.agent) {
+            env.extend(vibe_env::pi::read_env_file(&file).map_err(failed)?);
         }
         Ok(env)
     }
@@ -1133,7 +1164,7 @@ impl Core {
         env.extend(offered.env);
         let launch = Launch {
             agent: record.agent,
-            args: agent_args(record, prompt, resume, &offered.args),
+            args: agent_args(record, &handle.agent_dir, prompt, resume, &offered.args),
             env,
             cwd: PathBuf::from(&record.worktree),
         };
@@ -2044,7 +2075,7 @@ mod tests {
             starting: false,
             shared_services: true,
             agent: AgentKind::Claude,
-            pi_model: None,
+            agent_model: None,
         }
     }
 
@@ -2087,12 +2118,12 @@ mod tests {
     fn pi_gets_its_own_arguments_and_one_flag_for_start_and_resume() {
         let a = AgentRecord {
             agent: AgentKind::Pi,
-            pi_model: Some("openai/gpt-5".into()),
+            agent_model: Some("openai/gpt-5".into()),
             ..record(Mode::Bypass)
         };
         let id = "0b5c3f6e-0000-4000-8000-000000000000";
         assert_eq!(
-            agent_args(&a, Some("-fix the build"), false, &[]),
+            agent_args(&a, Path::new("/a"), Some("-fix the build"), false, &[]),
             [
                 "--session-id",
                 id,
@@ -2106,7 +2137,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            agent_args(&a, None, true, &[]),
+            agent_args(&a, Path::new("/a"), None, true, &[]),
             [
                 "--session-id",
                 id,
@@ -2119,7 +2150,7 @@ mod tests {
         );
         // Claude's are as they were.
         assert_eq!(
-            agent_args(&record(Mode::Auto), None, true, &[]),
+            agent_args(&record(Mode::Auto), Path::new("/a"), None, true, &[]),
             claude_args(&record(Mode::Auto), None, true, &[])
         );
     }

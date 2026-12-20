@@ -186,7 +186,7 @@ struct PiModelPicker: View {
         case .listed(let full): choose(full)
         case .several: break
         case .unlisted:
-            if let why = piModelProblem(typed) {
+            if let why = agentModelProblem(typed) {
                 problem = why
             } else {
                 choose(typed)

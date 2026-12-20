@@ -49,9 +49,8 @@ use crate::disk::{self, Meter};
 use crate::governor::Governor;
 use crate::tree::{self, SessionTree};
 use crate::{
-    AgentHome, AgentSpec, Backend, Capabilities, ClaudeHome, Compartment, EnvError, Handle, Launch,
-    Limit, Limiter, Limits, Proc, Result, Run, RunOutput, Sleeper, TerminalEnd, Usage, Woke,
-    native,
+    AgentHome, AgentSpec, Backend, Capabilities, Compartment, EnvError, Handle, Launch, Limit,
+    Limiter, Limits, Proc, Result, Run, RunOutput, Sleeper, TerminalEnd, Usage, Woke, native,
 };
 
 /// What keeps a paused or sleeping agent's state across a restart of
@@ -481,13 +480,7 @@ impl Compartment for Macos {
             agent_ref: spec.agent_ref.clone(),
             agent_dir: spec.agent_dir.clone(),
             worktree: spec.worktree.clone(),
-            home: match spec.agent {
-                AgentKind::Claude => AgentHome::Claude(ClaudeHome::user(&self.home)),
-                AgentKind::Pi => AgentHome::Pi(crate::PiHome::user(
-                    crate::pi::own_dir(&self.home),
-                    &spec.worktree,
-                )),
-            },
+            home: AgentHome::user(spec.agent, &self.home, &spec.worktree),
             session: None,
         })
     }
@@ -518,6 +511,9 @@ impl Compartment for Macos {
         let program = match launch.agent {
             AgentKind::Claude => self.claude()?,
             AgentKind::Pi => self.pi()?,
+            kind @ (AgentKind::Codex | AgentKind::Antigravity) => {
+                crate::own_program(kind, &self.path(), &self.home, "for macOS agents")?
+            }
         };
         let native::AgentCommand {
             command,
@@ -1110,7 +1106,7 @@ mod tests {
             agent_ref: "a".into(),
             agent_dir: dir.path().to_owned(),
             worktree: dir.path().join("w"),
-            home: AgentHome::Claude(ClaudeHome::user(dir.path())),
+            home: AgentHome::Claude(crate::ClaudeHome::user(dir.path())),
             session: None,
         };
         let agent = Agent::new(&h);
@@ -1157,7 +1153,7 @@ mod tests {
             agent_ref: "a".into(),
             agent_dir: dir.path().to_owned(),
             worktree: dir.path().join("w"),
-            home: AgentHome::Claude(ClaudeHome::user(dir.path())),
+            home: AgentHome::Claude(crate::ClaudeHome::user(dir.path())),
             session: Some(u32::MAX - 1),
         };
         fs::write(dir.path().join(STATE_FILE), r#"{"mode":"asleep"}"#).unwrap();

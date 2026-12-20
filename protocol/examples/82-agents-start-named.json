@@ -33,7 +33,8 @@
         "certainty": "firm",
         "line": "› Review the dark mode change",
         "pending_wakeups": [],
-        "since": "2026-10-30T11:59:30Z"
+        "since": "2026-10-30T11:59:30Z",
+        "title": "Review the dark mode change"
       },
       "worktree": "/Users/me/VibeOS/worktrees/app/dark-mode-review"
     }

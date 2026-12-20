@@ -43,10 +43,20 @@ pub const INFERRED_QUIET: Duration = Duration::from_secs(5 * 60);
 /// it says what the agent is doing: a `/clear` alone writes nothing that
 /// does. Subagents' transcripts, under `<session id>/subagents/`, are fed as
 /// its helpers.
+///
+/// Codex and Antigravity take no `--session-id`: they name their own
+/// sessions, so there's no transcript to know ahead, and theirs is found by
+/// the worktree from the first. Codex files every session by the day it
+/// began, each recording its working directory; Antigravity keeps a folder a
+/// conversation, and says which is the newest in each working directory.
+/// Only a session that began once the agent existed ([`Tail::since`]) is
+/// taken, as a worktree's path can have been another agent's before.
 #[derive(Debug)]
 pub struct Tail {
     /// Whose transcripts these are.
     harness: Harness,
+    /// When its agent was made: nothing that began before is its own.
+    since: Option<SystemTime>,
     project_dir: PathBuf,
     worktree: String,
     /// The session the agent was launched with.
@@ -62,6 +72,10 @@ pub struct Tail {
     /// What each transcript records of itself, once its working directory
     /// is known.
     probes: HashMap<PathBuf, Probe>,
+    /// Antigravity conversations found to be a subagent's, each with the
+    /// conversation that started it: never the agent's own, and not read
+    /// again.
+    subagents: HashMap<PathBuf, String>,
 }
 
 /// A transcript's working directory, and the time of its first entry.
@@ -83,7 +97,17 @@ struct Followed {
     /// Entries read since the first read that are the user's: a prompt
     /// that starts a turn, or an interrupt.
     inputs: u64,
+    /// Antigravity's conversation database as last read: its files' sizes
+    /// and times, and when.
+    database: Option<(DbStamp, std::time::Instant)>,
 }
+
+/// A SQLite database's file and its write-ahead log, as they looked.
+type DbStamp = [Option<(SystemTime, u64)>; 2];
+
+/// How often one Antigravity conversation database is copied and read, at
+/// most, as agent-tail's own tracker holds it to.
+const DATABASE_EVERY: Duration = Duration::from_secs(1);
 
 /// A subagent's transcript: how much of it was fed, and its `.meta.json`
 /// as last read.
@@ -135,6 +159,7 @@ impl Tail {
     ) -> Tail {
         Tail {
             harness: harness_of(kind),
+            since: None,
             project_dir,
             worktree: worktree.to_string_lossy().into_owned(),
             launched: session_id.to_owned(),
@@ -143,7 +168,16 @@ impl Tail {
             candidate: None,
             generation: 0,
             probes: HashMap::new(),
+            subagents: HashMap::new(),
         }
+    }
+
+    /// Takes only sessions that began at `since` or later, when the agent was
+    /// made. For an agent that names its own sessions, which has nothing else
+    /// to tell its own from one an earlier agent left under the same path.
+    pub fn since(mut self, since: SystemTime) -> Tail {
+        self.since = Some(since);
+        self
     }
 
     /// The session it follows: the launch's, or a newer one after a
@@ -212,6 +246,7 @@ impl Tail {
             }
         }
         changed |= f.read_helpers(&self.project_dir);
+        changed |= f.read_database(&self.worktree);
         changed
     }
 
@@ -228,6 +263,16 @@ impl Tail {
         }
         for f in [&self.followed, &self.candidate].into_iter().flatten() {
             paths.push(f.path.clone());
+            // A permission prompt writes only to the conversation's database.
+            if let Some(db) = f.database() {
+                paths.extend(db.parent().map(Path::to_owned));
+            }
+        }
+        if self.harness == Harness::Antigravity {
+            paths.extend(
+                vibe_core::transcripts::antigravity_cache(&self.project_dir)
+                    .and_then(|c| c.parent().map(Path::to_owned)),
+            );
         }
         paths
     }
@@ -318,8 +363,12 @@ impl Tail {
             || if mark.busy {
                 f.inputs > mark.inputs
             } else {
-                f.reducer.received() > mark.received
-                    && f.reducer.state(Timestamp::EPOCH).last_at != mark.last_at
+                // Or it took a prompt since: Antigravity dates its entries to
+                // the second, so a quick turn can end in the second the last
+                // one did.
+                f.inputs > mark.inputs
+                    || f.reducer.received() > mark.received
+                        && f.reducer.state(Timestamp::EPOCH).last_at != mark.last_at
             }
     }
 
@@ -327,57 +376,48 @@ impl Tail {
     fn choose(&mut self) -> bool {
         let current_id = self.session_id().to_owned();
         let harness = self.harness;
-        let current = transcript_path(harness, &self.project_dir, &current_id)
-            .unwrap_or_else(|| self.project_dir.join(format!("{current_id}.jsonl")));
+        let current = self.locate(&current_id);
         let current_mtime = file_mtime(&current);
         let current_began = current_mtime
             .and_then(|_| self.probe(&current))
             .and_then(|p| p.began);
         // The newest session in the worktree that began after this one.
         let mut newer: Option<(SystemTime, Option<Timestamp>, PathBuf, String)> = None;
-        if let Ok(dir) = fs::read_dir(&self.project_dir) {
-            for e in dir.flatten() {
-                let path = e.path();
-                if path == current {
-                    continue;
-                }
-                let Some(id) = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .and_then(|n| session_of_file(harness, n))
-                    .map(str::to_owned)
-                else {
-                    continue;
-                };
-                // Not followed through a symlink, as agent-tail doesn't.
-                let Some(mtime) = e
-                    .metadata()
-                    .ok()
-                    .filter(fs::Metadata::is_file)
-                    .and_then(|m| m.modified().ok())
-                else {
-                    continue;
-                };
-                if current_mtime.is_some_and(|m| mtime <= m)
-                    || newer.as_ref().is_some_and(|(m, ..)| mtime <= *m)
-                {
-                    continue;
-                }
-                let Some(probe) = self.probe(&path) else {
-                    continue;
-                };
-                if probe.cwd != self.worktree {
-                    continue;
-                }
-                // A session that began before this one is an old one written
-                // to again, such as a late title: never gone back to.
-                if let (Some(began), Some(current)) = (probe.began, current_began)
-                    && began <= current
-                {
-                    continue;
-                }
-                newer = Some((mtime, probe.began, path, id));
+        for (path, id) in self.sessions_beside(&current) {
+            // Not followed through a symlink, as agent-tail doesn't.
+            let Some(mtime) = file_mtime(&path) else {
+                continue;
+            };
+            if current_mtime.is_some_and(|m| mtime <= m)
+                || newer.as_ref().is_some_and(|(m, ..)| mtime <= *m)
+            {
+                continue;
             }
+            let Some(probe) = self.probe(&path) else {
+                continue;
+            };
+            if probe.cwd != self.worktree {
+                continue;
+            }
+            // A session that began before this one is an old one written
+            // to again, such as a late title: never gone back to.
+            if let (Some(began), Some(current)) = (probe.began, current_began)
+                && began <= current
+            {
+                continue;
+            }
+            // Nor one from before the agent was: another's, in a worktree
+            // that had this path before. A second's slack, for a clock read
+            // either side of the launch.
+            // One that doesn't say when it began can't be told from that.
+            if let Some(since) = self.since
+                && probe.began.is_none_or(|began| {
+                    began.as_secs_f64() + 1.0 < Timestamp::from(since).as_secs_f64()
+                })
+            {
+                continue;
+            }
+            newer = Some((mtime, probe.began, path, id));
         }
         let Some((_, _, path, session_id)) = newer else {
             self.candidate = None;
@@ -393,6 +433,20 @@ impl Tail {
         }
         let candidate = self.candidate.as_mut().expect("just set");
         candidate.read(window);
+        // A subagent's conversation is a folder beside its parent's, in the
+        // same working directory: not the agent's own session.
+        if let Some(parent) = candidate.reducer.subagent_of() {
+            // Remembered, so the one that started it is looked at next time
+            // and this one isn't read again.
+            self.subagents
+                .insert(candidate.path.clone(), parent.to_owned());
+            self.candidate = None;
+            if self.followed.is_none() && current_mtime.is_some() {
+                self.follow(Followed::new(harness, current, current_id, window));
+                return true;
+            }
+            return false;
+        }
         // Before anything moves in it, a new session is only a `/clear` (or
         // a start): keep to the one that says what the agent last did.
         let said =
@@ -407,6 +461,112 @@ impl Tail {
             return true;
         }
         false
+    }
+
+    /// Where the transcript of session `id` is, or would be.
+    fn locate(&self, id: &str) -> PathBuf {
+        match self.harness {
+            Harness::Antigravity => {
+                vibe_core::transcripts::antigravity_transcript(&self.project_dir, id)
+            }
+            Harness::Codex => {
+                if let Some(f) = self.followed.as_ref().filter(|f| f.session_id == id) {
+                    return f.path.clone();
+                }
+                let mut found = None;
+                vibe_core::transcripts::walk_days_from(
+                    &self.project_dir,
+                    self.first_day(),
+                    &mut |file| {
+                        let is_it = session_of_path(Harness::Codex, file).is_some_and(|s| s == id);
+                        if is_it {
+                            found = Some(file.to_owned());
+                        }
+                        is_it
+                    },
+                );
+                // Nowhere yet: a name nothing has, so it reads as not written.
+                found.unwrap_or_else(|| self.project_dir.join(format!("{id}.jsonl")))
+            }
+            harness => transcript_path(harness, &self.project_dir, id)
+                .unwrap_or_else(|| self.project_dir.join(format!("{id}.jsonl"))),
+        }
+    }
+
+    /// The first day a session of this agent's could be filed under: the day
+    /// before it was made, by UTC, as Codex files a session under its local
+    /// day, which is never further off than that. Once it has a session, a
+    /// newer one can only be from yesterday on, so an old agent doesn't walk
+    /// every day since it was made each poll.
+    fn first_day(&self) -> Option<(u32, u32, u32)> {
+        let mut since = self.since?;
+        if self.followed.is_some() {
+            since = since.max(SystemTime::now());
+        }
+        let since = since.duration_since(UNIX_EPOCH).ok()?.as_secs();
+        let (y, m, d) = vibe_core::time::civil_from_days((since / 86_400) as i64 - 1);
+        Some((y as u32, m, d))
+    }
+
+    /// Every other transcript that could be this worktree's, with the session
+    /// each holds: Claude's and Pi's directory of them; Codex's days since the
+    /// agent was made; the one conversation Antigravity says is the newest
+    /// here.
+    fn sessions_beside(&self, current: &Path) -> Vec<(PathBuf, String)> {
+        let harness = self.harness;
+        let mut found = Vec::new();
+        let mut take = |path: &Path| {
+            if path != current
+                && let Some(id) = session_of_path(harness, path)
+            {
+                found.push((path.to_owned(), id.to_owned()));
+            }
+        };
+        match harness {
+            Harness::Antigravity => {
+                let mut newest = vibe_core::transcripts::antigravity_conversation_in(
+                    &self.project_dir,
+                    Path::new(&self.worktree),
+                );
+                // While a subagent works, it's the subagent's that's named:
+                // the agent's own is the one that started it.
+                for _ in 0..8 {
+                    let Some(id) = &newest else { break };
+                    let path =
+                        vibe_core::transcripts::antigravity_transcript(&self.project_dir, id);
+                    match self.subagents.get(&path) {
+                        Some(parent) => newest = Some(parent.clone()),
+                        None => break,
+                    }
+                }
+                if let Some(id) = newest.filter(|id| vibe_core::transcripts::is_id(id)) {
+                    take(&vibe_core::transcripts::antigravity_transcript(
+                        &self.project_dir,
+                        &id,
+                    ));
+                }
+            }
+            Harness::Codex => {
+                vibe_core::transcripts::walk_days_from(
+                    &self.project_dir,
+                    self.first_day(),
+                    &mut |file| {
+                        take(file);
+                        false
+                    },
+                );
+            }
+            _ => {
+                for e in fs::read_dir(&self.project_dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    take(&e.path());
+                }
+            }
+        }
+        found
     }
 
     fn follow(&mut self, f: Followed) {
@@ -438,6 +598,18 @@ impl Tail {
                 break;
             }
         }
+        // No line of Antigravity's says where it ran: a conversation is only
+        // ever looked at because the cache named it for this worktree.
+        if self.harness == Harness::Antigravity && !bytes.is_empty() {
+            cwd = Some(self.worktree.clone());
+        }
+        // Codex says what started a session on its first line. Only one from
+        // its terminal UI is the agent's own: a subagent's thread, or a
+        // `codex exec` the agent ran in its worktree, is filed beside it with
+        // the same cwd. Nowhere is a cwd that's no worktree's.
+        if self.harness == Harness::Codex && !codex_is_interactive(&bytes) {
+            cwd = cwd.map(|_| String::new());
+        }
         let probe = Probe { cwd: cwd?, began };
         self.probes.insert(path.to_owned(), probe.clone());
         Some(probe)
@@ -463,7 +635,47 @@ impl Followed {
             seen: None,
             helpers: HashMap::new(),
             inputs: 0,
+            database: None,
         }
+    }
+
+    /// Antigravity's database for this conversation, beside its transcripts.
+    fn database(&self) -> Option<PathBuf> {
+        (self.harness == Harness::Antigravity)
+            .then(|| agent_tail::antigravity_db_path(&self.path))
+            .flatten()
+    }
+
+    /// Hands the reducer what only Antigravity's conversation database says: a
+    /// permission prompt or a question that's waiting, an Esc while the model
+    /// was thinking, an API error it gave up on. None of those has a line in
+    /// the transcript. Read when its files changed, and says whether it was.
+    fn read_database(&mut self, worktree: &str) -> bool {
+        let Some(db) = self.database() else {
+            return false;
+        };
+        self.reducer.set_cwd(worktree);
+        let stamp_of = |p: &Path| {
+            fs::metadata(p)
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len())))
+        };
+        let mut wal = db.clone().into_os_string();
+        wal.push("-wal");
+        let stamp: DbStamp = [stamp_of(&db), stamp_of(Path::new(&wal))];
+        if let Some((seen, at)) = &self.database
+            && (*seen == stamp || at.elapsed() < DATABASE_EVERY)
+        {
+            return false;
+        }
+        self.database = Some((stamp, std::time::Instant::now()));
+        let conversation = stamp[0]
+            .is_some()
+            .then(|| agent_tail::read_antigravity_db(&db).ok())
+            .flatten();
+        self.reducer
+            .set_antigravity_conversation(conversation.as_ref());
+        true
     }
 
     /// Starts over, to be read again from the start.
@@ -471,6 +683,7 @@ impl Followed {
         self.reducer = reducer(self.harness, &self.path, window);
         self.seen = None;
         self.helpers.clear();
+        self.database = None;
     }
 
     fn read(&mut self, window: Duration) -> Fed {
@@ -598,6 +811,41 @@ fn harness_of(kind: AgentKind) -> Harness {
     match kind {
         AgentKind::Claude => Harness::ClaudeCode,
         AgentKind::Pi => Harness::Pi,
+        AgentKind::Codex => Harness::Codex,
+        AgentKind::Antigravity => Harness::Antigravity,
+    }
+}
+
+/// Whether a Codex transcript beginning with `bytes` is a session of its
+/// terminal UI: its `session_meta` says `source: "cli"`, where an `exec` run
+/// says `exec` and a subagent's thread names its parent. One that doesn't say
+/// is taken for one, as before Codex said.
+fn codex_is_interactive(bytes: &[u8]) -> bool {
+    let first = bytes.split(|b| *b == b'\n').next().unwrap_or_default();
+    let Ok(line) = serde_json::from_slice::<serde_json::Value>(first) else {
+        return true;
+    };
+    let payload = &line["payload"];
+    let cli = match &payload["source"] {
+        serde_json::Value::Null => true,
+        source => source == "cli",
+    };
+    let users = match &payload["thread_source"] {
+        serde_json::Value::Null => true,
+        source => source == "user",
+    };
+    cli && users
+}
+
+/// The session the transcript at `path` holds, by where and what it's called.
+fn session_of_path(harness: Harness, path: &Path) -> Option<&str> {
+    match harness {
+        Harness::Antigravity => vibe_core::transcripts::antigravity_conversation_of(path),
+        Harness::Codex => path
+            .file_name()?
+            .to_str()
+            .and_then(vibe_core::transcripts::codex_session_of_file),
+        harness => session_of_file(harness, path.file_name()?.to_str()?),
     }
 }
 
@@ -1094,7 +1342,9 @@ mod tests {
         let s = tail.status(t("2026-10-30T12:00:01Z"));
         assert_eq!(s.activity, Activity::Thinking);
         assert_eq!(s.state(), AgentState::Busy);
-        assert_eq!(s.title, None, "Claude hasn't titled it yet");
+        // Claude Code stopped writing a generated title in 2.1.322, so the
+        // opening prompt stands in until one comes.
+        assert_eq!(s.title.as_deref(), Some("fix the build"));
         assert_eq!(s.line.as_deref(), Some("› fix the build"));
         assert_eq!(s.to_rpc().since.as_deref(), Some("2026-10-30T12:00:00Z"));
         assert!(!tail.poll(), "nothing new");
@@ -1239,6 +1489,209 @@ mod tests {
         tail.poll();
         let s = tail.status(t("2026-10-30T12:01:04Z"));
         assert_eq!((s.activity, s.state()), (Activity::Done, AgentState::Idle));
+    }
+
+    /// One of Codex's sessions under `sessions`, filed by `day`, begun at
+    /// `at` in `cwd`, with a prompt and an answer.
+    fn codex_session(sessions: &Path, day: &str, id: &str, cwd: &str, at: &str) -> PathBuf {
+        let dir = sessions.join(day);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("rollout-2026-10-30T12-00-00-{id}.jsonl"));
+        let line = |kind: &str, payload: serde_json::Value| {
+            format!(
+                "{}\n",
+                serde_json::json!({"timestamp": at, "type": kind, "payload": payload})
+            )
+        };
+        let mut text = line(
+            "session_meta",
+            serde_json::json!({"id": id, "session_id": id, "timestamp": at, "cwd": cwd}),
+        );
+        text += &line(
+            "event_msg",
+            serde_json::json!({"type": "task_started", "turn_id": "t1"}),
+        );
+        // As Codex 0.179 writes a prompt: the item, once it's taken.
+        text += &line(
+            "event_msg",
+            serde_json::json!({"type": "item_completed", "turn_id": "t1", "item": {
+                "type": "UserMessage", "id": "u1",
+                "content": [{"type": "text", "text": "fix the build", "text_elements": []}],
+            }}),
+        );
+        text += &line(
+            "response_item",
+            serde_json::json!({"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": "Fixed."}]}),
+        );
+        text += &line(
+            "event_msg",
+            serde_json::json!({"type": "task_complete", "turn_id": "t1",
+                "last_agent_message": "Fixed."}),
+        );
+        append(&path, &text);
+        path
+    }
+
+    #[test]
+    fn codex_names_its_own_session_which_is_found_by_its_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let made = t("2026-10-30T12:00:00Z").to_system_time();
+        let tail = || {
+            Tail::of(
+                AgentKind::Codex,
+                sessions.clone(),
+                Path::new("/w/app"),
+                ID,
+                Duration::from_secs(60),
+            )
+            .since(made)
+        };
+        // Nothing of its own yet: the id it was given names no transcript.
+        let mut t0 = tail();
+        t0.poll();
+        assert_eq!((t0.session_id(), t0.transcript()), (ID, None));
+
+        // One an earlier agent left under the same path, and another's from
+        // somewhere else: neither is this agent's.
+        let before = "0000aaaa-0000-4000-8000-000000000001";
+        codex_session(
+            &sessions,
+            "2026/10/29",
+            before,
+            "/w/app",
+            "2026-10-29T09:00:00Z",
+        );
+        let elsewhere = "0000bbbb-0000-4000-8000-000000000002";
+        codex_session(
+            &sessions,
+            "2026/10/30",
+            elsewhere,
+            "/w/other",
+            "2026-10-30T12:00:05Z",
+        );
+        t0.poll();
+        assert_eq!((t0.session_id(), t0.transcript()), (ID, None));
+
+        // Its own: begun after it was, in its worktree.
+        let own = "0000cccc-0000-4000-8000-000000000003";
+        let path = codex_session(
+            &sessions,
+            "2026/10/30",
+            own,
+            "/w/app",
+            "2026-10-30T12:00:10Z",
+        );
+        assert!(t0.poll());
+        assert_eq!(t0.session_id(), own);
+        assert_eq!(t0.transcript(), Some(path.as_path()));
+        let s = t0.status(t("2026-10-30T12:00:11Z"));
+        assert_eq!(s.activity, Activity::Done);
+        let said = crate::last_messages(&path, 10).unwrap();
+        let said: Vec<&str> = said.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(said, ["fix the build", "Fixed."]);
+
+        // What the agent runs in its worktree isn't a session of its own: a
+        // `codex exec`, or a subagent's thread, says so on its first line.
+        std::thread::sleep(Duration::from_millis(20));
+        for (id, source, thread) in [
+            ("0000dddd-0000-4000-8000-000000000004", "exec", "user"),
+            ("0000eeee-0000-4000-8000-000000000005", "cli", "subagent"),
+        ] {
+            let dir = sessions.join("2026/10/30");
+            let at = "2026-10-30T12:05:00Z";
+            let meta = serde_json::json!({"timestamp": at, "type": "session_meta", "payload": {
+                "id": id, "timestamp": at, "cwd": "/w/app", "source": source,
+                "thread_source": thread}});
+            let said = serde_json::json!({"timestamp": at, "type": "event_msg", "payload": {
+                "type": "task_started", "turn_id": "t9"}});
+            append(
+                &dir.join(format!("rollout-2026-10-30T12-05-00-{id}.jsonl")),
+                &format!("{meta}\n{said}\n"),
+            );
+        }
+        t0.poll();
+        assert_eq!(t0.session_id(), own, "kept to its own");
+
+        // A restart knows it by the id it found, wherever it's filed.
+        let mut again = Tail::of(
+            AgentKind::Codex,
+            sessions.clone(),
+            Path::new("/w/app"),
+            own,
+            Duration::from_secs(60),
+        )
+        .since(made);
+        again.poll();
+        assert_eq!(again.transcript(), Some(path.as_path()));
+        assert!(again.watch_paths().contains(&path));
+    }
+
+    #[test]
+    fn antigravity_says_which_conversation_is_a_worktrees() {
+        let dir = tempfile::tempdir().unwrap();
+        let brain = dir.path().join("brain");
+        let cache = dir.path().join("cache");
+        fs::create_dir_all(&brain).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        let conversation = |id: &str, at: &str| {
+            let path = vibe_core::transcripts::antigravity_transcript(&brain, id);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut text = format!(
+                "{}\n",
+                serde_json::json!({"step_index": 0, "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT", "status": "DONE", "created_at": at,
+                    "content": "<USER_REQUEST>\nfix the build\n</USER_REQUEST>"})
+            );
+            text += &format!(
+                "{}\n",
+                serde_json::json!({"step_index": 1, "source": "MODEL",
+                    "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": at,
+                    "model": "gemini", "content": "Fixed."})
+            );
+            fs::write(&path, text).unwrap();
+            path
+        };
+        let named = |pairs: serde_json::Value| {
+            fs::write(cache.join("last_conversations.json"), pairs.to_string()).unwrap();
+        };
+        let mut tail = Tail::of(
+            AgentKind::Antigravity,
+            brain.clone(),
+            Path::new("/w/app"),
+            ID,
+            Duration::from_secs(60),
+        )
+        .since(t("2026-10-30T12:00:00Z").to_system_time());
+        // Another worktree's conversation is there, and isn't this one's.
+        let other = "0000aaaa-0000-4000-8000-000000000001";
+        conversation(other, "2026-10-30T12:00:05Z");
+        named(serde_json::json!({"/w/other": other}));
+        tail.poll();
+        assert_eq!((tail.session_id(), tail.transcript()), (ID, None));
+        // Nor one this path had before the agent was made.
+        let before = "0000bbbb-0000-4000-8000-000000000002";
+        conversation(before, "2026-10-29T09:00:00Z");
+        named(serde_json::json!({"/w/other": other, "/w/app": before}));
+        tail.poll();
+        assert_eq!((tail.session_id(), tail.transcript()), (ID, None));
+        // Its own.
+        let own = "0000cccc-0000-4000-8000-000000000003";
+        let path = conversation(own, "2026-10-30T12:00:10Z");
+        named(serde_json::json!({"/w/other": other, "/w/app": own}));
+        assert!(tail.poll());
+        assert_eq!(tail.session_id(), own);
+        assert_eq!(tail.transcript(), Some(path.as_path()));
+        assert_eq!(
+            tail.status(t("2026-10-30T12:00:11Z")).activity,
+            Activity::Done
+        );
+        // Its messages read as anyone's do.
+        let said = crate::last_messages(&path, 10).unwrap();
+        let said: Vec<&str> = said.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(said, ["fix the build", "Fixed."]);
     }
 
     #[test]

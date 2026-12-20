@@ -25,7 +25,7 @@ pub use crate::model::{
 
 /// Bumped on any incompatible change to the contract. Clients send theirs in
 /// `daemon.hello`, and the daemon refuses a mismatch.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The longest message, newline excluded, either side accepts.
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -1253,7 +1253,7 @@ pub struct ProfileCreateParams {
     pub agent: Option<AgentKind>,
     /// A Pi profile's model, as Pi is to be given it: `provider/id` or a bare id.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pi_model: Option<String>,
+    pub agent_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1290,7 +1290,7 @@ pub struct ProfileUpdateParams {
     /// A Pi profile's model, as Pi is to be given it: `provider/id` or a bare id;
     /// empty clears it, for Pi's own default.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pi_model: Option<String>,
+    pub agent_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

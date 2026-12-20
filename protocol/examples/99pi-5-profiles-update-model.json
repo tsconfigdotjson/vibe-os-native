@@ -1,5 +1,5 @@
 {
-  "description": "An empty pi_model clears it, for Pi's own default. Here it also makes the profile Pi's again, in linux.",
+  "description": "An empty agent_model clears it, for Pi's own default. Here it also makes the profile Pi's again, in linux.",
   "request": {
     "jsonrpc": "2.0",
     "id": 154,
@@ -9,7 +9,7 @@
       "profile": "pi-linux",
       "agent": "pi",
       "environment": "linux",
-      "pi_model": ""
+      "agent_model": ""
     }
   },
   "response": {

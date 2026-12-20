@@ -156,7 +156,11 @@ pub fn providers_of(
                 .models
                 .into_iter()
                 .filter(|m| {
-                    vibe_core::model::validate_pi_model(&format!("{}/{}", p.id, m.id)).is_ok()
+                    vibe_core::model::validate_agent_model(
+                        vibe_core::model::AgentKind::Pi,
+                        &format!("{}/{}", p.id, m.id),
+                    )
+                    .is_ok()
                 })
                 .map(|m| PiModel {
                     name: m.name.as_deref().map(clean_alert).filter(|n| *n != m.id),

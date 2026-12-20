@@ -1,5 +1,5 @@
 {
-  "description": "What a Pi profile's model may be, as vibed's validate_pi_model and Swift's isValidPiModel both decide it: anything safe to give Pi as one argument. Whether Pi knows it is Pi's to say. Both test suites read this list.",
+  "description": "What a profile's agent_model may be, for Pi, Codex or Antigravity, as vibed's validate_agent_model and Swift's isValidAgentModel both decide it: anything safe to give the agent as one argument. Whether the agent knows it is the agent's to say. Both test suites read this list.",
   "accepted": [
     "deepseek-v4.1-flash",
     "gpt-5",

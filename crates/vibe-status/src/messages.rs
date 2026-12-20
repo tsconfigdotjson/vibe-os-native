@@ -49,6 +49,69 @@ pub fn last_messages(path: &Path, last: usize) -> io::Result<Vec<Message>> {
     }
 }
 
+/// Whose transcript `text` is a stretch of, if it's Codex's or Antigravity's,
+/// by its first whole line: Antigravity's are steps, each with its
+/// `step_index`, and every one of Codex's has a `payload`.
+fn whose(text: &str) -> Option<agent_tail::Harness> {
+    let first = text
+        .lines()
+        .filter(|l| l.starts_with('{'))
+        .find_map(|l| serde_json::from_str::<Value>(l).ok())?;
+    if first.get("step_index").is_some() {
+        Some(agent_tail::Harness::Antigravity)
+    } else if first.get("payload").is_some() && first.get("type").is_some() {
+        Some(agent_tail::Harness::Codex)
+    } else {
+        None
+    }
+}
+
+/// The messages in a stretch of `harness`'s transcript, oldest first, from
+/// what agent-tail's adapter makes of it: a prompt of the user's, text of the
+/// model's, and each tool call in short form. What the system says to the
+/// model, tool results and reasoning are left out, as Claude's are.
+fn parse_events(harness: agent_tail::Harness, text: &str) -> Vec<Message> {
+    use agent_tail::EventKind;
+    let mut out: Vec<Message> = Vec::new();
+    for e in agent_tail::parse_lines(harness, text.as_bytes(), agent_tail::ParseMode::Lean) {
+        if e.sidechain || e.helper_id.is_some() {
+            continue;
+        }
+        let (role, said) = match e.kind {
+            EventKind::UserPrompt {
+                text, starts_turn, ..
+            } if starts_turn => (Role::User, text),
+            EventKind::AssistantText { text } => (Role::Assistant, text),
+            EventKind::ToolCall { name, input, .. } => (
+                Role::Tool,
+                tool_line(&serde_json::json!({"name": name, "input": input})),
+            ),
+            _ => continue,
+        };
+        let said = said.trim();
+        if said.is_empty() {
+            continue;
+        }
+        let at =
+            e.at.map(|t| vibe_core::time::rfc3339(t.as_secs_f64() as i64));
+        // Codex writes a reply both as it streams and whole: said once. Only
+        // a reply: the same prompt or tool call twice is two.
+        if role == Role::Assistant
+            && out
+                .last()
+                .is_some_and(|last| last.role == role && last.text == said)
+        {
+            continue;
+        }
+        out.push(Message {
+            role,
+            text: said.to_owned(),
+            at,
+        });
+    }
+    out
+}
+
 /// One of Pi's `message` entries: user text, assistant text and each tool
 /// call, as Claude's are. An assistant entry is the whole response, so nothing
 /// needs joining. System prompts, tool results, thinking and a failed turn's
@@ -127,7 +190,13 @@ fn pi_tool_line(block: &Value) -> String {
 ///
 /// Pi's entries are a `message` holding the role, and are told apart here so
 /// a caller needn't know whose transcript it has ([`parse_pi_entry`]).
+///
+/// Codex's and Antigravity's are read through agent-tail's own adapters
+/// ([`parse_events`]), and told apart the same way.
 pub fn parse(text: &str) -> Vec<Message> {
+    if let Some(harness) = whose(text) {
+        return parse_events(harness, text);
+    }
     let mut out: Vec<Message> = Vec::new();
     let mut last_assistant: Option<String> = None;
     for line in text.lines() {
@@ -223,6 +292,8 @@ fn tool_line(block: &Value) -> String {
     let main = input.and_then(|i| {
         [
             "command",
+            "cmd",
+            "CommandLine",
             "file_path",
             "pattern",
             "url",

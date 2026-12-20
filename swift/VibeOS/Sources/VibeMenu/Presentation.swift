@@ -510,11 +510,24 @@ extension AgentEnvironment {
 }
 
 extension AgentKind {
-    /// `Claude`, `Pi`.
+    /// `Claude`, `Pi`, `Codex`, `Antigravity`.
     public var title: String {
         switch self {
         case .claude: "Claude"
         case .pi: "Pi"
+        case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        }
+    }
+
+    /// What a row shows beside its environment for an agent that isn't
+    /// Claude, which is the usual and shows nothing.
+    public var badge: String? {
+        switch self {
+        case .claude: nil
+        case .pi: "π"
+        case .codex: "Cx"
+        case .antigravity: "Ag"
         }
     }
 }
@@ -532,6 +545,7 @@ extension ClaudeModel {
 extension ReasoningLevel {
     public var title: String {
         switch self {
+        case .none: "None"
         case .low: "Low"
         case .medium: "Medium"
         case .high: "High"
@@ -566,8 +580,17 @@ public func cleanAlert(_ alert: String) -> String {
 public func profileSummary(_ profile: Profile) -> String {
     if profile.kind == .pi {
         var parts = [
-            "Pi", profile.environment.title, profile.piModel ?? "Pi's default model",
+            "Pi", profile.environment.title, profile.agentModel ?? "Pi's default model",
             profile.reasoning.title, "No approvals", formatBytes(profile.memory),
+        ]
+        if !profile.sharedServicesOn { parts.append("No shared services") }
+        return parts.joined(separator: " · ")
+    }
+    if profile.kind != .claude {
+        // Codex or Antigravity: the model is its own, the rest as Claude's.
+        var parts = [
+            profile.kind.title, profile.environment.title, profile.agentModel ?? "Default model",
+            profile.reasoning.title, profile.mode.title, formatBytes(profile.memory),
         ]
         if !profile.sharedServicesOn { parts.append("No shared services") }
         return parts.joined(separator: " · ")
@@ -609,7 +632,7 @@ public func rowAccessibilityLabel(_ agent: Agent, now: Date, unavailable: Bool =
     if let title = lines.title { parts.append(title) }
     if let line = lines.line { parts.append(line) }
     parts.append(agent.profile)
-    if agent.kind == .pi { parts.append("runs Pi") }
+    if agent.kind != .claude { parts.append("runs \(agent.kind.title)") }
     if let started = parseTime(agent.createdAt) {
         parts.append("started \(spokenElapsed(now.timeIntervalSince(started))) ago")
     }
@@ -825,7 +848,8 @@ public struct SetupProgress: Equatable, Sendable {
         // while gh isn't logged in: vibed sets that up itself once it is. Nor
         // lingering, which is a Linux host's, and this welcome is about the Mac.
         let machine = doctor.filter {
-            $0.id != .linux && $0.id != .pi && $0.id != .linger && !($0.id == .ghGit && $0.state == .optional)
+            $0.id != .linux && $0.id != .pi && $0.id != .codex && $0.id != .antigravity && $0.id != .linger
+                && !($0.id == .ghGit && $0.state == .optional)
         }
         for check in machine {
             steps.append(step(for: check))
@@ -977,7 +1001,7 @@ public struct SetupProgress: Equatable, Sendable {
                 step.action = .fix(.linux)
                 step.actionTitle = "Try Again"
             }
-        case .pi:
+        case .pi, .codex, .antigravity:
             break
         }
         return step
@@ -1000,7 +1024,7 @@ public struct SetupProgress: Equatable, Sendable {
         case .claudeLogin: return claudeReady ? "One click, in your browser." : "Once Claude Code is installed."
         case .power: return "Agents can't answer while this Mac sleeps. Turning it off asks for your password."
         case .tailscale: return "Lets your other machines reach your agents over MCP."
-        case .linger, .linux, .pi: return check.detail
+        case .linger, .linux, .pi, .codex, .antigravity: return check.detail
         }
     }
 
@@ -1063,6 +1087,8 @@ public func checkTitle(_ id: CheckId, passed: Bool) -> String {
     case (.linux, false): "Download Linux"
     case (.pi, true): "Pi"
     case (.pi, false): "Install Pi"
+    case (.codex, _): "Codex"
+    case (.antigravity, _): "Antigravity"
     }
 }
 

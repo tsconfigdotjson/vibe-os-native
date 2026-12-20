@@ -4,6 +4,8 @@
 //!
 //! A [`Tail`] follows one agent's transcript: the one its `--session-id`
 //! names, or after a `/clear` the newest session recorded in its worktree.
+//! Codex and Antigravity name their own sessions, so theirs is found by the
+//! worktree from the start (`vibe_core::transcripts`).
 //! It reads only what was appended since the last [`Tail::poll`], and says
 //! what the agent is doing as of a time it's given, as a [`Status`]. A new
 //! `Tail` reads the whole transcript, so a restarted `vibed` rebuilds the

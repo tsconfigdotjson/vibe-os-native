@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use vibe_core::keychain;
-use vibe_core::model::{CheckId, CheckState, GhState};
+use vibe_core::model::{AgentKind, CheckId, CheckState, GhState};
 use vibe_core::rpc::{
     DoctorCheck, DoctorFixParams, DoctorReport, ErrorCode, ErrorObject, GhStatus,
 };
@@ -57,6 +57,14 @@ pub trait HostChecks: Send + Sync + fmt::Debug {
     fn claude_login(&self) -> Result<String, String>;
     /// The `pi` this host's native agents run, and its version.
     fn pi(&self) -> Result<(PathBuf, String), String>;
+    /// The owner's own install of `kind`, for an agent VibeOS doesn't install:
+    /// Codex or Antigravity. Not there unless a machine says otherwise.
+    fn own_agent(&self, kind: AgentKind) -> Result<OwnAgent, String> {
+        Err(format!(
+            "{} isn't installed, or your login shell can't find it",
+            kind.title()
+        ))
+    }
     /// Minutes of idleness before the system sleeps, `Some(0)` for never;
     /// `None` where there's nothing to check, as on a Linux host.
     fn system_sleep(&self) -> Result<Option<u32>, String>;
@@ -74,6 +82,59 @@ pub trait HostChecks: Send + Sync + fmt::Debug {
     /// Whether a `claude` is here at all, whether or not it runs. One that doesn't is
     /// the owner's to look at: VibeOS doesn't put another beside it.
     fn claude_found(&self) -> bool;
+}
+
+/// An agent of the owner's own installing, as found on a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnAgent {
+    pub path: PathBuf,
+    pub version: String,
+    /// Whether it says it's signed in. Only asked, never read: its login is
+    /// its own.
+    pub signed_in: bool,
+}
+
+/// The line of the doctor's report for an agent of the owner's own
+/// installing. It's optional, so neither its absence nor its being signed
+/// out is a failure: a start of one says what's missing.
+fn own_agent_check(id: CheckId, kind: AgentKind, found: &Result<OwnAgent, String>) -> DoctorCheck {
+    let optional = |detail: String, hint: String| DoctorCheck {
+        id,
+        state: CheckState::Optional,
+        detail,
+        hint: Some(hint),
+        fixable: false,
+        progress: None,
+    };
+    let (program, title) = (kind.program(), kind.title());
+    match found {
+        Ok(a) if a.signed_in => pass(
+            id,
+            format!(
+                "{title} {} is at {}, and signed in",
+                a.version,
+                a.path.display()
+            ),
+        ),
+        Ok(a) => optional(
+            format!(
+                "{title} {} is at {}, but isn't signed in.",
+                a.version,
+                a.path.display()
+            ),
+            format!("Sign in with `{program} login` here, if you want agents to run it."),
+        ),
+        Err(why) => optional(
+            format!("{} It's optional.", sentence(why)),
+            format!(
+                "To run {title} agents here, {}, then `{program} login`.",
+                match kind {
+                    AgentKind::Antigravity => vibe_env::antigravity::INSTALL_HINT,
+                    _ => vibe_env::codex::INSTALL_HINT,
+                }
+            ),
+        ),
+    }
 }
 
 /// Where systemd keeps who lingers: an empty file named for each user.
@@ -315,6 +376,42 @@ impl HostChecks for Machine {
                 first_line(&text)
             )),
         }
+    }
+
+    fn own_agent(&self, kind: AgentKind) -> Result<OwnAgent, String> {
+        let (program, title) = (kind.program(), kind.title());
+        let path = self.which(program).ok_or(format!(
+            "{title} isn't installed, or your login shell can't find it"
+        ))?;
+        let at = path.to_string_lossy();
+        let version = match self.run(&[&at, "--version"])? {
+            // `codex-cli 0.179.0`, or Antigravity's bare `1.6.1`.
+            (true, text) => first_line(&text)
+                .split_whitespace()
+                .last()
+                .unwrap_or_default()
+                .to_owned(),
+            (false, text) => {
+                return Err(format!(
+                    "{} --version failed: {}",
+                    path.display(),
+                    first_line(&text)
+                ));
+            }
+        };
+        // Each exits 0 only when it's signed in.
+        let status: &[&str] = match kind {
+            AgentKind::Antigravity => &["login", "--status"],
+            _ => &["login", "status"],
+        };
+        let signed_in = self
+            .run(&[&[at.as_ref()], status].concat())
+            .is_ok_and(|(ok, _)| ok);
+        Ok(OwnAgent {
+            path,
+            version,
+            signed_in,
+        })
     }
 
     fn pi(&self) -> Result<(PathBuf, String), String> {
@@ -655,6 +752,8 @@ pub(crate) struct Found {
     claude: Result<(PathBuf, String), String>,
     claude_login: Result<String, String>,
     pi: Result<(PathBuf, String), String>,
+    codex: Result<OwnAgent, String>,
+    antigravity: Result<OwnAgent, String>,
     system_sleep: Result<Option<u32>, String>,
     linger: Result<Option<bool>, String>,
 }
@@ -832,6 +931,17 @@ fn report(
             progress: None,
         },
     });
+    // The agents the owner installs themselves, then what VibeOS installs.
+    checks.push(own_agent_check(
+        CheckId::Codex,
+        AgentKind::Codex,
+        &found.codex,
+    ));
+    checks.push(own_agent_check(
+        CheckId::Antigravity,
+        AgentKind::Antigravity,
+        &found.antigravity,
+    ));
     checks.extend(linux);
     checks.push(match (&found.pi, pi_wanted) {
         // Whether or not an older one is there to go on with.
@@ -923,6 +1033,8 @@ impl Core {
                     claude: checks.claude(),
                     claude_login: checks.claude_login(),
                     pi: checks.pi(),
+                    codex: checks.own_agent(AgentKind::Codex),
+                    antigravity: checks.own_agent(AgentKind::Antigravity),
                     system_sleep: checks.system_sleep(),
                     linger: lingering(&*checks),
                 }
@@ -998,6 +1110,8 @@ impl Core {
                 claude: Err(why.clone()),
                 claude_login: Err(why.clone()),
                 pi: Err(why.clone()),
+                codex: Err(why.clone()),
+                antigravity: Err(why.clone()),
                 system_sleep: Err(why.clone()),
                 linger: Err(why),
             }
@@ -1158,6 +1272,8 @@ mod tests {
             )),
             claude_login: Ok("Claude Code is signed in".into()),
             pi: Err("Pi isn't installed, or your login shell can't find it".into()),
+            codex: Err("no codex".into()),
+            antigravity: Err("no agy".into()),
             system_sleep: Ok(Some(0)),
             linger: Ok(None),
         }
@@ -1196,6 +1312,44 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_of_the_owners_own_is_optional_and_says_how_to_get_it() {
+        let check = |found| own_agent_check(CheckId::Codex, AgentKind::Codex, &found);
+        let missing = check(Err(
+            "Codex isn't installed, or your login shell can't find it".into(),
+        ));
+        assert_eq!(missing.state, CheckState::Optional);
+        assert!(!missing.fixable, "VibeOS doesn't install it");
+        assert!(
+            missing
+                .hint
+                .unwrap()
+                .contains("npm install -g @openai/codex")
+        );
+        let found = |signed_in| {
+            Ok(OwnAgent {
+                path: "/usr/local/bin/codex".into(),
+                version: "0.179.0".into(),
+                signed_in,
+            })
+        };
+        let signed_out = check(found(false));
+        assert_eq!(signed_out.state, CheckState::Optional);
+        assert!(signed_out.hint.unwrap().contains("codex login"));
+        let ready = check(found(true));
+        assert_eq!(ready.state, CheckState::Pass);
+        assert_eq!(
+            ready.detail,
+            "Codex 0.179.0 is at /usr/local/bin/codex, and signed in."
+        );
+        let agy = own_agent_check(
+            CheckId::Antigravity,
+            AgentKind::Antigravity,
+            &Err("Antigravity isn't installed".into()),
+        );
+        assert!(agy.hint.unwrap().contains("agy login"));
+    }
+
+    #[test]
     fn a_ready_mac_passes_everything_but_tailscale() {
         let r = report(found(), &logged_in(), &[], None, true);
         assert_eq!(
@@ -1208,6 +1362,8 @@ mod tests {
                 (CheckId::ClaudeLogin, CheckState::Pass),
                 (CheckId::Power, CheckState::Pass),
                 (CheckId::Tailscale, CheckState::Optional),
+                (CheckId::Codex, CheckState::Optional),
+                (CheckId::Antigravity, CheckState::Optional),
                 (CheckId::Pi, CheckState::Optional),
             ]
         );
@@ -1228,6 +1384,8 @@ mod tests {
             claude: Err("Claude Code isn't installed, or your login shell can't find it".into()),
             claude_login: Err("Claude Code isn't signed in".into()),
             pi: Err("Pi isn't installed, or your login shell can't find it".into()),
+            codex: Err("no codex".into()),
+            antigravity: Err("no agy".into()),
             system_sleep: Ok(Some(10)),
             linger: Ok(None),
         };
