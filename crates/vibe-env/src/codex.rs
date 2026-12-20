@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use vibe_core::model::AgentKind;
 
 /// The environment variable that moves Codex's directory.
 pub const HOME_ENV: &str = "CODEX_HOME";
@@ -35,6 +36,41 @@ pub const ENV_FILE: &str = "codex.env";
 
 /// How to install it, said where it's missing.
 pub const INSTALL_HINT: &str = "install it with `npm install -g @openai/codex`";
+
+/// What lists its models: the catalog as JSON, on a line of its own.
+pub const MODELS_ARGS: &[&str] = &["debug", "models"];
+
+/// The models in what [`MODELS_ARGS`] printed, in Codex's order: those it
+/// shows in its own picker, and that are safe to give back as one argument.
+/// Anything said around the catalog, as a warning is, is passed over.
+pub fn read_models(output: &str) -> Result<Vec<vibe_core::rpc::AgentModel>, String> {
+    let catalog = output
+        .lines()
+        .filter(|l| l.trim_start().starts_with('{'))
+        .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .ok_or("Codex gave no list of models")?;
+    let models = catalog["models"]
+        .as_array()
+        .ok_or("Codex gave no list of models")?;
+    let text = |v: &Value| {
+        v.as_str()
+            .map(|s| vibe_core::model::clean_alert(s.trim()))
+            .filter(|s| !s.is_empty())
+    };
+    Ok(models
+        .iter()
+        .filter(|m| m["visibility"].as_str().is_none_or(|v| v == "list"))
+        .filter_map(|m| {
+            let id = m["slug"].as_str()?;
+            vibe_core::model::validate_agent_model(AgentKind::Codex, id).ok()?;
+            Some(vibe_core::rpc::AgentModel {
+                id: id.to_owned(),
+                name: text(&m["display_name"]).filter(|n| n != id),
+                description: text(&m["description"]),
+            })
+        })
+        .collect())
+}
 
 /// Where Codex keeps its state for one agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +276,28 @@ mod tests {
     use std::fs;
 
     const ID: &str = "01a2908c-1b7e-7252-8992-7c63c8353d5a";
+
+    #[test]
+    fn its_catalog_gives_the_models_it_shows() {
+        let said = concat!(
+            "WARNING: proceeding, even though we could not create PATH aliases\n",
+            r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","description":"Our most capable model.","visibility":"list"},"#,
+            r#"{"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide"},"#,
+            r#"{"slug":"--help","display_name":"No","visibility":"list"},"#,
+            r#"{"slug":"gpt-5.5","display_name":"gpt-5.5"}]}"#,
+            "\n"
+        );
+        let models = read_models(said).unwrap();
+        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-6.3-astra", "gpt-5.5"]);
+        assert_eq!(models[0].name.as_deref(), Some("GPT-6.3-Astra"));
+        assert_eq!(
+            models[0].description.as_deref(),
+            Some("Our most capable model.")
+        );
+        assert_eq!((&models[1].name, &models[1].description), (&None, &None));
+        assert!(read_models("error: no such subcommand").is_err());
+    }
 
     #[test]
     fn a_session_is_named_by_the_end_of_its_file() {

@@ -458,3 +458,43 @@ async fn a_real_antigravity_answers_in_auto_mode() {
     };
     answers_in_auto_mode(&world(AgentKind::Antigravity, agy, Mode::Auto).await).await;
 }
+
+/// What `agents.models` reads is what the real programs print, run as vibed
+/// runs them: Codex's catalog, with no login, and Antigravity's lines, or its
+/// saying it's signed out.
+#[test]
+fn the_real_ones_list_their_models_as_read() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join("codex")).unwrap();
+    let said = |program: &std::path::Path, args: &[&str]| {
+        let mut argv = vec![program.to_string_lossy().into_owned()];
+        argv.extend(args.iter().map(|a| (*a).to_owned()));
+        let env = [
+            (
+                "HOME".to_owned(),
+                home.path().to_string_lossy().into_owned(),
+            ),
+            (
+                "CODEX_HOME".to_owned(),
+                home.path().join("codex").to_string_lossy().into_owned(),
+            ),
+        ];
+        vibed::doctor::run_listing(&argv, &env, home.path(), Duration::from_secs(60)).unwrap()
+    };
+    if let Some(codex) = binary("codex", "VIBE_TEST_CODEX_BIN") {
+        let listing = said(&codex, vibe_env::codex::MODELS_ARGS);
+        let models = vibe_env::codex::read_models(&listing.stdout).unwrap();
+        assert!(listing.ok && !models.is_empty(), "{:.400}", listing.stderr);
+        assert!(models.iter().all(|m| !m.id.is_empty()));
+    }
+    if let Some(agy) = binary("agy", "VIBE_TEST_AGY_BIN") {
+        let listing = said(&agy, vibe_env::antigravity::MODELS_ARGS);
+        match vibe_env::antigravity::read_models(&listing.stdout) {
+            Ok(models) => assert!(!models.is_empty()),
+            Err(_) => assert!(
+                !listing.ok && listing.stderr.contains("sign in"),
+                "{listing:?}"
+            ),
+        }
+    }
+}

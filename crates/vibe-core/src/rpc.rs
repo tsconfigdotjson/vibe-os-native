@@ -403,6 +403,7 @@ pub const METHODS: &[&str] = &[
     PiInstall::NAME,
     PiForget::NAME,
     PiModelsGet::NAME,
+    AgentModelsGet::NAME,
     DoctorCheckGet::NAME,
     DoctorFix::NAME,
     ServicesList::NAME,
@@ -781,6 +782,16 @@ method! {
     /// long as that download. An answer is kept until what it depends on changes.
     /// Why there's no list goes in `error`. Never changes a login.
     PiModelsGet = "pi.models", PiModelsParams => PiModels
+}
+
+method! {
+    /// `agents.models`: the models an agent of the owner's own installing
+    /// lists, Codex or Antigravity, on this host: what its own `--model` takes,
+    /// asked of the program itself, so it's what that version knows. Why
+    /// there's no list goes in `error`, and a model can still be typed. Claude
+    /// Code's are the contract's own and Pi's are `pi.models`, so either is
+    /// refused.
+    AgentModelsGet = "agents.models", AgentModelsParams => AgentModels
 }
 
 method! {
@@ -1768,6 +1779,41 @@ pub struct PiModel {
     /// What it's called, if that's more than its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentModelsParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Whose list: `codex` or `antigravity`.
+    pub agent: AgentKind,
+}
+
+/// An agent's own list of models, on one host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentModels {
+    pub host: String,
+    pub agent: AgentKind,
+    /// In the agent's own order, its newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<AgentModel>,
+    /// Why there's no list, in words: a model can still be typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// One model an agent lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentModel {
+    /// What its `--model` takes.
+    pub id: String,
+    /// What it's called, if that's more than its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What the agent says of it, in a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// What an agent's transcript says it's doing, from agent-tail (PRD:

@@ -505,21 +505,15 @@ struct ProfileRow: View {
                     }
                     .pickerStyle(.segmented)
                 } else if shown.kind != .pi {
-                    // Codex's and Antigravity's models are theirs to know: a
-                    // name as their own `--model` takes it, or none for the
-                    // one each would pick itself.
+                    // Codex's and Antigravity's models are theirs to know:
+                    // each one's own list on that host, or a name typed as
+                    // its `--model` takes it, or none for its own default.
                     LabeledContent("Model") {
-                        CommitField(
-                            title: "Model", value: profile.agentModel ?? "",
-                            prompt: "\(shown.kind.title)'s default", width: 220,
-                            help: "As \(shown.kind.title)'s own --model takes it. Empty for its default.",
-                            trailing: false,
-                            isValid: {
-                                let name = $0.trimmingCharacters(in: .whitespaces)
-                                return name.isEmpty || isValidAgentModel(name)
-                            }
-                        ) { text in
-                            await update { $0.agentModel = text.trimmingCharacters(in: .whitespaces) }
+                        AgentModelPicker(
+                            model: model, host: host, kind: shown.kind,
+                            value: profile.agentModel ?? ""
+                        ) { chosen in
+                            await update { $0.agentModel = chosen }
                         }
                     }
                 } else {

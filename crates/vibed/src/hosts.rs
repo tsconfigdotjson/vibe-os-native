@@ -73,6 +73,7 @@ pub const FORWARDED: &[&str] = &[
     "pi.install",
     "pi.forget",
     "pi.models",
+    "agents.models",
 ];
 
 /// How long a forwarded call may take. Starting an agent fetches, cuts a

@@ -1,0 +1,31 @@
+{
+  "description": "The owner's own Codex, asked for its models: those it shows in its own picker, in its order, each as its --model takes it. One it hides is left out.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 180,
+    "method": "agents.models",
+    "params": {
+      "host": "local",
+      "agent": "codex"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 180,
+    "result": {
+      "agent": "codex",
+      "host": "local",
+      "models": [
+        {
+          "description": "Our most capable and intuitive model.",
+          "id": "gpt-6.3-astra",
+          "name": "GPT-6.3-Astra"
+        },
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6-Luna"
+        }
+      ]
+    }
+  }
+}

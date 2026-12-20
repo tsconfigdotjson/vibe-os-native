@@ -71,6 +71,7 @@ public enum VibeRPC {
         PiInstall.name,
         PiForget.name,
         PiModelsGet.name,
+        AgentModelsGet.name,
         DoctorCheckGet.name,
         DoctorFix.name,
         ServicesList.name,
@@ -1011,6 +1012,15 @@ public enum PiModelsGet: RPCMethod {
     public typealias Params = PiModelsParams
     public typealias Result = PiModels
     public static let name = "pi.models"
+}
+
+/// `agents.models`: the models this host's own Codex or Antigravity lists, as its
+/// `--model` takes them, asked of the program itself. Why there's no list goes in
+/// `error`. Claude Code's and Pi's are refused: theirs are had elsewhere.
+public enum AgentModelsGet: RPCMethod {
+    public typealias Params = AgentModelsParams
+    public typealias Result = AgentModels
+    public static let name = "agents.models"
 }
 
 /// `doctor.check`: `vibe doctor`, and the first run's checklist. Runs every
@@ -2278,6 +2288,55 @@ public struct PiModel: Codable, Hashable, Sendable {
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name
+    }
+}
+
+public struct AgentModelsParams: Codable, Hashable, Sendable {
+    public var host: String?
+    /// Whose list: Codex's or Antigravity's.
+    public var agent: AgentKind
+
+    public init(host: String? = nil, agent: AgentKind) {
+        self.host = host
+        self.agent = agent
+    }
+
+    public enum CodingKeys: String, CodingKey, CaseIterable {
+        case host, agent
+    }
+}
+
+/// An agent's own list of models, on one host.
+public struct AgentModels: Codable, Hashable, Sendable {
+    public var host: String
+    public var agent: AgentKind
+    /// In the agent's own order, its newest first.
+    public var models: [AgentModel]?
+    /// Why there's no list, in words: a model can still be typed.
+    public var error: String?
+
+    public enum CodingKeys: String, CodingKey, CaseIterable {
+        case host, agent, models, error
+    }
+}
+
+/// One model an agent lists.
+public struct AgentModel: Codable, Hashable, Sendable {
+    /// What its `--model` takes.
+    public var id: String
+    /// What it's called, if that's more than its id.
+    public var name: String?
+    /// What the agent says of it, in a line.
+    public var description: String?
+
+    public init(id: String, name: String? = nil, description: String? = nil) {
+        self.id = id
+        self.name = name
+        self.description = description
+    }
+
+    public enum CodingKeys: String, CodingKey, CaseIterable {
+        case id, name, description
     }
 }
 
