@@ -13,7 +13,7 @@ repository.workspace = true
 # file into a reducer, and `sqlite`, for Antigravity's conversation database:
 # a permission prompt there has no line in its transcript. That feature's
 # rusqlite is the workspace's, as two can't link.
-agent-tail = { git = "https://github.com/tsconfigdotjson/agent-tail", rev = "5b19cec26f5ef0cfbe9803ef4d22587a270f3b73", default-features = false, features = ["fs", "sqlite"] }
+agent-tail = { git = "https://github.com/tsconfigdotjson/agent-tail", rev = "3f9fc0018bd01ff708a0fbbcc63ccf083bd13e2d", default-features = false, features = ["fs", "sqlite"] }
 vibe-core.workspace = true
 libc.workspace = true
 serde.workspace = true

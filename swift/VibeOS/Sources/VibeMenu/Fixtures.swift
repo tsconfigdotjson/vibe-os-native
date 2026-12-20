@@ -316,6 +316,16 @@ public final class FixtureDaemon: DaemonConnection, @unchecked Sendable {
         // has every check the contract does, and the welcome leaves it out.
         let linger = check(.linger, .pass, "vibed runs while you're logged out, and starts again after a reboot.")
         let tailscale = check(.tailscale, .pass, "Tailscale is up, at \(tailscaleAddress); Settings can serve MCP there too.")
+        // The owner's own installs, as `vibed` says one that isn't there: only
+        // agents whose profile runs it need it.
+        let codex = check(
+            .codex, .optional, "Codex isn't installed, or your login shell can't find it. It's optional.",
+            hint: "To run Codex agents here, install it with `npm install -g @openai/codex`, then `codex login`.")
+        let antigravity = check(
+            .antigravity, .optional,
+            "Antigravity isn't installed, or your login shell can't find it. It's optional.",
+            hint: "To run Antigravity agents here, install it with "
+                + "`curl -fsSL https://antigravity.google/cli/install.sh | bash`, then `agy login`.")
         let linux = check(.linux, .pass, "Linux base image 2 and Claude Code 2.1.314 are ready for linux agents.")
         // The doctor's last check, as `vibed` says it. Only agents whose profile
         // runs Pi need it, so a Mac without it has nothing to do about it.
@@ -327,7 +337,8 @@ public final class FixtureDaemon: DaemonConnection, @unchecked Sendable {
         case .busy, .quiet, .offline, .demo:
             return [
                 git, gh, check(.ghGit, .pass, "git asks gh for GitHub's credentials."), claude, login,
-                check(.power, .pass, "This Mac never sleeps on its own."), linger, tailscale, linux, piInstalled,
+                check(.power, .pass, "This Mac never sleeps on its own."), linger, tailscale, codex, antigravity,
+                linux, piInstalled,
             ]
         case .firstRun:
             var downloading = check(.linux, .working, "Downloading the Linux base image.")
@@ -339,6 +350,8 @@ public final class FixtureDaemon: DaemonConnection, @unchecked Sendable {
                     hint: "In System Settings → Energy, turn on Prevent automatic sleeping when the display is off."),
                 linger,
                 tailscale,
+                codex,
+                antigravity,
                 downloading,
                 noPi,
             ]
@@ -363,6 +376,8 @@ public final class FixtureDaemon: DaemonConnection, @unchecked Sendable {
                     .tailscale, .optional,
                     "Tailscale isn't running. It's optional: it lets your other machines reach MCP here.",
                     hint: "Install Tailscale from tailscale.com and log in, if you want it."),
+                codex,
+                antigravity,
                 check(
                     .linux, .fail, "Can't download the Linux base image: the network is unreachable.",
                     hint: "Check this Mac is online, then try again.", fixable: true),
