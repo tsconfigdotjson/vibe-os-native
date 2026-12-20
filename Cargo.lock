@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-tail"
 version = "0.0.0"
-source = "git+https://github.com/tsconfigdotjson/agent-tail?rev=3f9fc0018bd01ff708a0fbbcc63ccf083bd13e2d#3f9fc0018bd01ff708a0fbbcc63ccf083bd13e2d"
+source = "git+https://github.com/tsconfigdotjson/agent-tail?rev=565d268f7c34717a2ae0e914b44bbea2f2ed6c91#565d268f7c34717a2ae0e914b44bbea2f2ed6c91"
 dependencies = [
  "memchr",
  "rusqlite",

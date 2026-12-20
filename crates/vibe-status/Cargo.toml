@@ -1,6 +1,6 @@
 [package]
 name = "vibe-status"
-description = "The VibeOS status engine: agent-tail reading Claude Code's and Pi's transcripts"
+description = "The VibeOS status engine: agent-tail reading Claude Code's, Pi's, Codex's and Antigravity's transcripts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,12 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# Pinned to a commit with agent-tail#120, #121, #122, #127, #130 and #139
-# (Antigravity) until it has tags (PRD: Going to sleep). `fs`, for reading a
+# Pinned to a commit with agent-tail#120, #121, #122, #127, #130, #139 and #140
+# (Antigravity; rusqlite 0.41) until it has tags (PRD: Going to sleep). `fs`, for reading a
 # file into a reducer, and `sqlite`, for Antigravity's conversation database:
 # a permission prompt there has no line in its transcript. That feature's
 # rusqlite is the workspace's, as two can't link.
-agent-tail = { git = "https://github.com/tsconfigdotjson/agent-tail", rev = "3f9fc0018bd01ff708a0fbbcc63ccf083bd13e2d", default-features = false, features = ["fs", "sqlite"] }
+agent-tail = { git = "https://github.com/tsconfigdotjson/agent-tail", rev = "565d268f7c34717a2ae0e914b44bbea2f2ed6c91", default-features = false, features = ["fs", "sqlite"] }
 vibe-core.workspace = true
 libc.workspace = true
 serde.workspace = true
