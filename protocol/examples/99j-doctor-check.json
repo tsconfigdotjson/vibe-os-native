@@ -55,6 +55,20 @@
           "state": "pass"
         },
         {
+          "detail": "Codex isn't installed, or your login shell can't find it. It's optional.",
+          "fixable": false,
+          "hint": "To run Codex agents here, install it with `npm install -g @openai/codex`, then `codex login`.",
+          "id": "codex",
+          "state": "optional"
+        },
+        {
+          "detail": "Antigravity isn't installed, or your login shell can't find it. It's optional.",
+          "fixable": false,
+          "hint": "To run Antigravity agents here, install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then `agy login`.",
+          "id": "antigravity",
+          "state": "optional"
+        },
+        {
           "detail": "Downloading the Linux base image.",
           "fixable": false,
           "id": "linux",

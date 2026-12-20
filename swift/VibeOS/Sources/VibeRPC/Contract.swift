@@ -6,7 +6,7 @@ import Foundation
 
 public enum VibeRPC {
     /// Sent in `daemon.hello`; vibed refuses any other.
-    public static let protocolVersion = 2
+    public static let protocolVersion = 3
     public static let jsonrpc = "2.0"
     /// The first Linux base image whose guest serves shared MCP services
     /// (`vibe_env::images::SERVICES_BASE`). A template built on an older one
@@ -391,7 +391,21 @@ public enum AgentEnvironment: String, Codable, CaseIterable, Hashable, Sendable 
 /// Which coding agent a profile runs (index: AgentKind). Left out of what
 /// was saved before Pi, which is Claude's.
 public enum AgentKind: String, Codable, CaseIterable, Hashable, Sendable {
-    case claude, pi
+    case claude, pi, codex, antigravity
+
+    /// Whether its model is its own to name, in `agentModel`: every one but
+    /// Claude, whose three are VibeOS's to list.
+    public var namesItsModel: Bool { self != .claude }
+    /// The reasoning levels it has, lowest first: what a picker offers. Only
+    /// Antigravity can be told to do none. vibed refuses any other.
+    public var reasoningLevels: [ReasoningLevel] {
+        self == .antigravity ? ReasoningLevel.allCases : ReasoningLevel.allCases.filter { $0 != .none }
+    }
+    /// Whether it has permission modes. Pi has none: it never asks.
+    public var hasModes: Bool { self != .pi }
+    /// Whether it runs in a `linux` VM on a Mac. Codex and Antigravity run the
+    /// owner's own install, so only natively: `macos`, or a Linux host.
+    public var runsInVMs: Bool { self == .claude || self == .pi }
 }
 
 /// What `pi.install` installs: the `pi` a host's native agents run, or the
@@ -402,9 +416,9 @@ public enum PiTarget: String, Codable, CaseIterable, Hashable, Sendable {
 
 /// Whether `model` is safe to give Pi as one argument, which is all that's asked of
 /// a Pi profile's model: `provider/id`, a bare id, whatever Pi may know. Pi says if
-/// it doesn't know it. vibed's `validate_pi_model` is the same rule, and
-/// `protocol/pi-models.json` holds both to it.
-public func isValidPiModel(_ model: String) -> Bool {
+/// it doesn't know it. vibed's `validate_agent_model` is the same rule, and
+/// `protocol/agent-models.json` holds both to it.
+public func isValidAgentModel(_ model: String) -> Bool {
     // By byte, not `hasPrefix`, which compares whole characters: `-` with a combining
     // mark on it still starts with a `-` to anyone reading the argument.
     guard let first = model.utf8.first, first != UInt8(ascii: "-"), model.utf8.count <= 200 else { return false }
@@ -414,22 +428,24 @@ public func isValidPiModel(_ model: String) -> Bool {
     }
 }
 
-/// Why `model` can't be a Pi profile's, in words, if it can't: `isValidPiModel`'s rule.
-public func piModelProblem(_ model: String) -> String? {
-    if isValidPiModel(model) { return nil }
+/// Why `model` can't be a Pi profile's, in words, if it can't: `isValidAgentModel`'s rule.
+public func agentModelProblem(_ model: String) -> String? {
+    if isValidAgentModel(model) { return nil }
     if model.utf8.first == UInt8(ascii: "-") { return "A model can't start with -." }
     if model.utf8.count > 200 { return "That's too long for a model: 200 bytes at most." }
     return "A model can't have spaces or any of ' \" ` $ \\ in it."
 }
 
-/// Claude's `--model` (index: Model). A Pi profile names its own, in `piModel`.
+/// Claude's `--model` (index: Model). A Pi profile names its own, in `agentModel`.
 public enum ClaudeModel: String, Codable, CaseIterable, Hashable, Sendable {
     case opus, sonnet, fable
 }
 
-/// Claude's `--effort`, and Pi's `--thinking` (index: Reasoning).
+/// Claude's `--effort`, Pi's `--thinking`, Codex's `model_reasoning_effort`
+/// and Antigravity's `--effort` (index: Reasoning). Not every agent has every
+/// level: `AgentKind.reasoningLevels`.
 public enum ReasoningLevel: String, Codable, CaseIterable, Hashable, Sendable {
-    case low, medium, high, xhigh, max
+    case none, low, medium, high, xhigh, max
 }
 
 /// `auto`, or `bypass` for `--dangerously-skip-permissions` (index: Mode).
@@ -572,7 +588,7 @@ public enum CheckId: String, Codable, CaseIterable, Hashable, Sendable {
     case ghGit = "gh_git"
     case claude
     case claudeLogin = "claude_login"
-    case power, linger, tailscale, linux, pi
+    case power, linger, tailscale, codex, antigravity, linux, pi
 }
 
 /// The Mac's tunnel to a Linux host, for that host's MCP to reach it: on the Mac, the
@@ -1342,7 +1358,7 @@ public struct Profile: Codable, Hashable, Sendable {
     public var agent: AgentKind?
     /// A Pi profile's model, as Pi is to be given it: `provider/id` or a bare id;
     /// none uses Pi's own default.
-    public var piModel: String?
+    public var agentModel: String?
 
     /// Which coding agent it runs.
     public var kind: AgentKind { agent ?? .claude }
@@ -1350,7 +1366,7 @@ public struct Profile: Codable, Hashable, Sendable {
     public enum CodingKeys: String, CodingKey, CaseIterable {
         case name, environment, model, reasoning, mode, memory, agent
         case sharedServices = "shared_services"
-        case piModel = "pi_model"
+        case agentModel = "agent_model"
     }
 }
 
@@ -1452,15 +1468,15 @@ public struct ProfileCreateParams: Codable, Hashable, Sendable {
     public var memory: Int?
     public var sharedServices: Bool?
     public var agent: AgentKind?
-    public var piModel: String?
+    public var agentModel: String?
 
     public init(
         host: String? = nil, project: String, name: String, environment: AgentEnvironment? = nil,
         model: ClaudeModel? = nil, reasoning: ReasoningLevel? = nil, mode: PermissionMode? = nil,
-        memory: Int? = nil, sharedServices: Bool? = nil, agent: AgentKind? = nil, piModel: String? = nil
+        memory: Int? = nil, sharedServices: Bool? = nil, agent: AgentKind? = nil, agentModel: String? = nil
     ) {
         self.agent = agent
-        self.piModel = piModel
+        self.agentModel = agentModel
         self.host = host
         self.project = project
         self.name = name
@@ -1475,7 +1491,7 @@ public struct ProfileCreateParams: Codable, Hashable, Sendable {
     public enum CodingKeys: String, CodingKey, CaseIterable {
         case host, project, name, environment, model, reasoning, mode, memory, agent
         case sharedServices = "shared_services"
-        case piModel = "pi_model"
+        case agentModel = "agent_model"
     }
 }
 
@@ -1495,16 +1511,16 @@ public struct ProfileUpdateParams: Codable, Hashable, Sendable {
     /// `auto` unless `mode` says otherwise, and forgets the Pi model.
     public var agent: AgentKind?
     /// Empty clears it, for Pi's own default.
-    public var piModel: String?
+    public var agentModel: String?
 
     public init(
         host: String? = nil, project: String, profile: String, name: String? = nil,
         environment: AgentEnvironment? = nil, model: ClaudeModel? = nil,
         reasoning: ReasoningLevel? = nil, mode: PermissionMode? = nil, memory: Int? = nil,
-        sharedServices: Bool? = nil, agent: AgentKind? = nil, piModel: String? = nil
+        sharedServices: Bool? = nil, agent: AgentKind? = nil, agentModel: String? = nil
     ) {
         self.agent = agent
-        self.piModel = piModel
+        self.agentModel = agentModel
         self.host = host
         self.project = project
         self.profile = profile
@@ -1521,7 +1537,7 @@ public struct ProfileUpdateParams: Codable, Hashable, Sendable {
         case host, project, profile, name, environment, model, reasoning, mode, memory
         case sharedServices = "shared_services"
         case agent
-        case piModel = "pi_model"
+        case agentModel = "agent_model"
     }
 }
 

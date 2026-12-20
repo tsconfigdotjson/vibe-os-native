@@ -407,9 +407,9 @@ struct AgentRow: View {
                         Image(systemName: environmentSymbol(agent.environment))
                             .imageScale(.small)
                             .foregroundStyle(.secondary)
-                        // Claude is the usual: only Pi says so.
-                        if agent.kind == .pi {
-                            Text("π")
+                        // Claude is the usual: only another says so.
+                        if let badge = agent.kind.badge {
+                            Text(badge)
                                 .font(.callout.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)

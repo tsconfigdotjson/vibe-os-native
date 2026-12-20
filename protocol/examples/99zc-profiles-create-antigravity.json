@@ -1,0 +1,41 @@
+{
+  "description": "A profile that runs Antigravity (agy), as Codex's does: the owner's own install and login, natively only, with a mode.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 161,
+    "method": "profiles.create",
+    "params": {
+      "project": "app",
+      "name": "agy",
+      "agent": "antigravity",
+      "mode": "bypass",
+      "environment": "macos"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 161,
+    "result": {
+      "agent": "antigravity",
+      "environment": "macos",
+      "memory": 4294967296,
+      "mode": "bypass",
+      "model": "opus",
+      "name": "agy",
+      "reasoning": "high"
+    }
+  },
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "events.event",
+      "params": {
+        "at": "2026-10-30T12:00:00Z",
+        "host": "local",
+        "kind": "profiles.changed",
+        "project": "app",
+        "seq": 47
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hero.png" width="960" alt="Run your own cloud agents. A poster of a telephone switchboard: Grok Bot asks for a fix, a patch cord carries the request into a panel labeled VibeOS MCP, and more cords run on to Claude Code and Pi on your Mac and your VPS.">
+  <img src="docs/images/hero.png" width="960" alt="Run your own cloud agents. A poster of a telephone switchboard: Grok Bot asks for a fix, a patch cord carries the request into a panel labeled VibeOS MCP, and more cords run on to Claude Code and Codex on your Mac, and Antigravity and Pi on your VPS.">
 </p>
 
 <h1 align="center">VibeOS</h1>
@@ -28,9 +28,9 @@ MCP is the main way in. Your Mac's endpoint lists and drives the agents on that 
 
 It stays private. MCP listens on the machine itself, plus your own Tailscale network if you turn that on, and every call needs an API key. [How to connect →](docs/mcp-and-networking.md)
 
-## Your main line from Grok Bot to Claude Code or Pi
+## Your main line from Grok Bot to your coding agents
 
-Connect Grok Bot to your endpoint with an API key, and it can start a Claude Code or Pi agent, send it work, and read what comes back. Each project's profiles decide which agent runs and where.
+Connect Grok Bot to your endpoint with an API key, and it can start a Claude Code, Pi, Codex or Antigravity agent, send it work, and read what comes back. Each project's profiles decide which agent runs and where. Codex and Antigravity are the ones you installed and signed in to yourself, on your Mac or your VPS.
 
 Grok Bot needs a route to that endpoint: the same machine, or your Tailscale network. Any other MCP client that can use an API key connects the same way.
 

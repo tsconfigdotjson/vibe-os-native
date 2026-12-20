@@ -433,6 +433,7 @@ impl LinuxVm {
             ("git".to_owned(), spec.git_dir.clone(), path(&spec.git_dir)),
         ];
         match spec.agent {
+            AgentKind::Codex | AgentKind::Antigravity => return Err(not_in_vms(spec.agent)),
             AgentKind::Claude => shares.push((
                 "claude".to_owned(),
                 dir.join("claude"),
@@ -760,6 +761,16 @@ fn linux_signal(name: &str) -> Option<i32> {
     names.iter().position(|n| *n == name).map(|i| i as i32 + 1)
 }
 
+/// Why `agent` can't run in a VM: there's no layer for it, and no way yet for
+/// the owner's login to reach every VM (PRD: Profiles). A profile that would
+/// is refused when it's saved, so this is for what gets past that.
+fn not_in_vms(agent: AgentKind) -> EnvError {
+    EnvError::new(format!(
+        "{} can't run in a linux VM yet: use the macos environment, or a Linux host",
+        agent.title()
+    ))
+}
+
 impl Compartment for LinuxVm {
     fn pi_layer_missing(&self) -> bool {
         self.images.pi().is_none()
@@ -770,6 +781,7 @@ impl Compartment for LinuxVm {
         let layers = self.images.layers()?;
         let config = self.config(spec, &layers, &host)?;
         let home = match spec.agent {
+            AgentKind::Codex | AgentKind::Antigravity => return Err(not_in_vms(spec.agent)),
             AgentKind::Claude => {
                 let home = ClaudeHome::own(spec.agent_dir.join("claude"));
                 private_dir(&home.dir).map_err(|e| {
@@ -854,6 +866,9 @@ impl Compartment for LinuxVm {
             launch.env.iter().cloned().collect();
         let mut command;
         match &h.home {
+            AgentHome::Codex(_) | AgentHome::Antigravity(_) => {
+                return Err(not_in_vms(h.home.kind()));
+            }
             AgentHome::Claude(claude) => {
                 let token = (self.token)()?;
                 claude

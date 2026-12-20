@@ -1141,7 +1141,7 @@ impl Conn {
     }
 }
 
-pub const HELLO: &str = r#"{"jsonrpc":"2.0","id":"probe","method":"daemon.hello","params":{"client":"test","protocol":2}}"#;
+pub const HELLO: &str = r#"{"jsonrpc":"2.0","id":"probe","method":"daemon.hello","params":{"client":"test","protocol":3}}"#;
 
 /// The logins the examples' Linux home holds.
 pub fn golden_logins() -> Vec<Login> {

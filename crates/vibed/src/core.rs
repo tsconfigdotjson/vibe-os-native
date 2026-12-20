@@ -1129,14 +1129,21 @@ impl Core {
 
     pub fn create_profile(&self, p: ProfileCreateParams) -> Result<Profile, ErrorObject> {
         let host = self.host(p.host.as_deref())?;
-        let mut profile =
-            Profile::with_defaults(p.name, p.environment.unwrap_or(Environment::Linux));
+        // `linux` unless it says, but for an agent that can't run in a VM on
+        // a Mac: Codex and Antigravity are the Mac's own installs.
+        let agent = p.agent.unwrap_or(AgentKind::Claude);
+        let usual = if self.info.os == "macos" && !agent.runs_in_vms() {
+            Environment::Macos
+        } else {
+            Environment::Linux
+        };
+        let mut profile = Profile::with_defaults(p.name, p.environment.unwrap_or(usual));
         profile.model = p.model.unwrap_or(profile.model);
         profile.reasoning = p.reasoning.unwrap_or(profile.reasoning);
         profile.memory = p.memory.unwrap_or(profile.memory);
         profile.shared_services = p.shared_services.unwrap_or(profile.shared_services);
         profile.agent = p.agent.unwrap_or(profile.agent);
-        profile.pi_model = p.pi_model.filter(|m| !m.is_empty());
+        profile.agent_model = p.agent_model.filter(|m| !m.is_empty());
         profile.settle_mode(None, p.mode);
         profile.validate(&self.info.os).map_err(invalid)?;
         let profile = self
@@ -1162,12 +1169,23 @@ impl Core {
         profile.memory = p.memory.unwrap_or(profile.memory);
         profile.shared_services = p.shared_services.unwrap_or(profile.shared_services);
         profile.agent = p.agent.unwrap_or(profile.agent);
-        // Back to Claude, a model only Pi could use goes with it.
-        if was.0 == AgentKind::Pi && profile.agent == AgentKind::Claude {
-            profile.pi_model = None;
+        // Another agent's model means nothing to this one, so it goes with
+        // the agent it was for.
+        if was.0 != profile.agent {
+            profile.agent_model = None;
+            // Nor a level the new one hasn't got, unless this call names one.
+            if p.reasoning.is_none()
+                && !profile
+                    .agent
+                    .reasoning_levels()
+                    .contains(&profile.reasoning)
+            {
+                profile.reasoning =
+                    Profile::with_defaults(String::new(), profile.environment).reasoning;
+            }
         }
-        if let Some(model) = p.pi_model {
-            profile.pi_model = Some(model).filter(|m| !m.is_empty());
+        if let Some(model) = p.agent_model {
+            profile.agent_model = Some(model).filter(|m| !m.is_empty());
         }
         profile.settle_mode(Some(was), p.mode);
         profile.validate(&self.info.os).map_err(invalid)?;

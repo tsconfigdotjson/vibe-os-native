@@ -24,7 +24,7 @@ libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 # SQLite is compiled in, so a Linux host needs no system library. Cross
 # checks set LIBSQLITE3_SYS_USE_PKG_CONFIG=1 to skip that C build.
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.40.1", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

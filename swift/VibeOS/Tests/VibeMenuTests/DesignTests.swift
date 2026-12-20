@@ -886,10 +886,26 @@ typealias StepStatus = SetupProgress.Step.Status
         // Pi says what it runs, has a model of its own, and no modes.
         var pi = profile
         pi.agent = .pi
-        pi.piModel = "openai/gpt-5"
+        pi.agentModel = "openai/gpt-5"
         #expect(profileSummary(pi) == "Pi · Linux · openai/gpt-5 · Extra High · No approvals · 4G")
-        pi.piModel = nil
+        pi.agentModel = nil
         #expect(profileSummary(pi) == "Pi · Linux · Pi's default model · Extra High · No approvals · 4G")
+        // Codex and Antigravity say what they run and name their own model,
+        // and keep a mode.
+        var codex = profile
+        codex.agent = .codex
+        codex.environment = .macos
+        codex.mode = .auto
+        #expect(profileSummary(codex) == "Codex · macOS · Default model · Extra High · Auto · 4G")
+        codex.agent = .antigravity
+        codex.agentModel = "gemini-4-neon"
+        #expect(profileSummary(codex) == "Antigravity · macOS · gemini-4-neon · Extra High · Auto · 4G")
+        #expect(AgentKind.allCases.filter(\.runsInVMs) == [.claude, .pi])
+        // Each agent's own levels: only Antigravity has none.
+        #expect(AgentKind.antigravity.reasoningLevels.first == ReasoningLevel.none)
+        #expect(AgentKind.codex.reasoningLevels == [.low, .medium, .high, .xhigh, .max])
+        #expect(AgentKind.claude.reasoningLevels == AgentKind.pi.reasoningLevels)
+        #expect(AgentKind.allCases.filter(\.hasModes) == [.claude, .codex, .antigravity])
         // The step's words, wherever it sits in the list (SetupTests has
         // the order).
         let setup = SetupProgress(hasProject: false, hasKey: false, linuxGitHub: false)

@@ -491,7 +491,7 @@ async fn a_pi_agent_answers_in_a_vm_and_shares_the_one_login() {
         project: "app".into(),
         name: "pi-linux".into(),
         agent: Some(vibe_core::model::AgentKind::Pi),
-        pi_model: Some("mock/mock-model".into()),
+        agent_model: Some("mock/mock-model".into()),
         ..Default::default()
     })
     .unwrap();

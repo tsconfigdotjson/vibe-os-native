@@ -96,6 +96,11 @@ pub struct TestBackend {
     /// What runs as Pi, if anything does, and the one agent dir its agents
     /// share.
     pi: Option<(PathBuf, PathBuf)>,
+    /// What runs as Codex, if anything does, and its `CODEX_HOME`.
+    codex: Option<(PathBuf, PathBuf)>,
+    /// What runs as Antigravity, if anything does, and the home directory its
+    /// `.gemini` is under.
+    antigravity: Option<(PathBuf, PathBuf)>,
     /// With [`TestBackend::with_pi_copies`], the store.
     pi_copies: Option<crate::pi_logins::Broker>,
     pi_config: Option<PathBuf>,
@@ -143,6 +148,8 @@ impl TestBackend {
         TestBackend {
             claude: claude.into(),
             pi: None,
+            codex: None,
+            antigravity: None,
             pi_copies: None,
             pi_config: None,
             native_pi: None,
@@ -171,6 +178,23 @@ impl TestBackend {
         self.pi = Some((pi.into(), layout.linux_pi_logins_dir()));
         self.pi_copies = Some(crate::pi_logins::Broker::of(layout));
         self.pi_config = Some(layout.linux_pi_dir());
+        self
+    }
+
+    /// Runs `codex` as Codex, with `dir` as its `CODEX_HOME`.
+    pub fn with_codex(mut self, codex: impl Into<PathBuf>, dir: impl Into<PathBuf>) -> TestBackend {
+        self.codex = Some((codex.into(), dir.into()));
+        self
+    }
+
+    /// Runs `agy` as Antigravity, with `home` as the home directory it keeps
+    /// its `.gemini` under: nothing but `HOME` moves that.
+    pub fn with_antigravity(
+        mut self,
+        agy: impl Into<PathBuf>,
+        home: impl Into<PathBuf>,
+    ) -> TestBackend {
+        self.antigravity = Some((agy.into(), home.into()));
         self
     }
 
@@ -253,6 +277,16 @@ impl TestBackend {
                 pi::AGENT_DIR_ENV.to_owned(),
                 p.dir.to_string_lossy().into_owned(),
             )],
+            // `agent_command` says where Codex's is.
+            AgentHome::Codex(_) => Vec::new(),
+            // `<home>/.gemini/antigravity-cli`: its home is two above.
+            AgentHome::Antigravity(a) => a
+                .dir
+                .ancestors()
+                .nth(2)
+                .map(|home| ("HOME".to_owned(), home.to_string_lossy().into_owned()))
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -278,6 +312,20 @@ impl Compartment for TestBackend {
 
     fn create(&self, spec: &AgentSpec) -> Result<Handle> {
         let home = match spec.agent {
+            AgentKind::Codex => {
+                let (_, dir) = self
+                    .codex
+                    .clone()
+                    .ok_or_else(|| EnvError::new("this test backend has no Codex"))?;
+                AgentHome::Codex(crate::CodexHome::at(dir))
+            }
+            AgentKind::Antigravity => {
+                let (_, home) = self
+                    .antigravity
+                    .clone()
+                    .ok_or_else(|| EnvError::new("this test backend has no Antigravity"))?;
+                AgentHome::Antigravity(crate::AntigravityHome::user(&home))
+            }
             AgentKind::Claude => {
                 let dir = spec.agent_dir.join("claude");
                 fs::DirBuilder::new()
@@ -327,6 +375,18 @@ impl Compartment for TestBackend {
 
     fn launch(&self, h: &Handle, launch: &Launch) -> Result<TerminalEnd> {
         let program = match launch.agent {
+            AgentKind::Codex => {
+                self.codex
+                    .clone()
+                    .ok_or_else(|| EnvError::new("this test backend has no Codex"))?
+                    .0
+            }
+            AgentKind::Antigravity => {
+                self.antigravity
+                    .clone()
+                    .ok_or_else(|| EnvError::new("this test backend has no Antigravity"))?
+                    .0
+            }
             AgentKind::Claude => self.claude.clone(),
             AgentKind::Pi => {
                 self.prepare_pi_copy(&h.agent_ref, &h.agent_dir, true)?;

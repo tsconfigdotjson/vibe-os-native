@@ -232,13 +232,22 @@ impl Core {
             lock(&self.tails)
                 .entry(a.agent_ref.clone())
                 .or_insert_with(|| {
-                    Arc::new(Mutex::new(Tail::of(
+                    let tail = Tail::of(
                         a.agent,
                         home.transcripts_dir(&worktree),
                         &worktree,
                         &a.session_id,
                         debounce,
-                    )))
+                    );
+                    // One that names its own sessions is known by its worktree
+                    // alone, whose path an earlier agent may have had.
+                    let made =
+                        std::time::UNIX_EPOCH + Duration::from_secs(a.created_at.max(0) as u64);
+                    Arc::new(Mutex::new(if a.agent.takes_a_session_id() {
+                        tail
+                    } else {
+                        tail.since(made)
+                    }))
                 }),
         );
         let now = self.now_ts();
@@ -252,7 +261,14 @@ impl Core {
             t.poll();
             // There's a transcript to resume now, by the test a restart goes by. If this
             // fails, it's kept for no more than a restart whose transcript has gone.
-            if start_prompt.exists() && home.has_transcript(&worktree, t.session_id()) {
+            // One that names its own sessions has one once the tail found it,
+            // which needs no second look through all it has ever filed.
+            let has = if home.kind().takes_a_session_id() {
+                start_prompt.exists() && home.has_transcript(&worktree, t.session_id())
+            } else {
+                t.transcript().is_some() && start_prompt.exists()
+            };
+            if has {
                 let _ = std::fs::remove_file(&start_prompt);
             }
             (f(&t, now), t.session_id().to_owned())

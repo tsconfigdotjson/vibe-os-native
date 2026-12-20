@@ -31,6 +31,8 @@ pub(crate) fn title(id: CheckId) -> &'static str {
         CheckId::Tailscale => "Tailscale",
         CheckId::Linux => "Linux images",
         CheckId::Pi => "Pi",
+        CheckId::Codex => "Codex",
+        CheckId::Antigravity => "Antigravity",
     }
 }
 

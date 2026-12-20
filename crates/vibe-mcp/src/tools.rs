@@ -277,7 +277,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "vibe_start_agent",
             "Start an agent",
-            "Starts an agent: cuts a new git worktree and branch of a project, creates its compartment, and starts its profile's coding agent (Claude Code or Pi) on it with the prompt, submitted. Returns its ref. Then call vibe_wait, and vibe_read_messages for its answer.",
+            "Starts an agent: cuts a new git worktree and branch of a project, creates its compartment, and starts its profile's coding agent (Claude Code, Pi, Codex or Antigravity) on it with the prompt, submitted. Returns its ref. Then call vibe_wait, and vibe_read_messages for its answer.",
             json!({"type": "object", "properties": {
                 "project": {"type": "string", "description": "The project, by name"},
                 "profile": {"type": "string", "description": "The project's profile to start it from, by name, like software-eng-linux"},
@@ -674,8 +674,18 @@ impl<D: Daemon> Server<D> {
                         "  {}: pi, {}, {}, {} thinking, no approvals, {}",
                         r.name,
                         r.environment,
-                        r.pi_model.as_deref().unwrap_or("Pi's default model"),
+                        r.agent_model.as_deref().unwrap_or("Pi's default model"),
                         r.reasoning,
+                        human(r.memory)
+                    ),
+                    // The model is the agent's own to name, or its default.
+                    kind @ (AgentKind::Codex | AgentKind::Antigravity) => format!(
+                        "  {}: {kind}, {}, {}, {} reasoning, {} mode, {}",
+                        r.name,
+                        r.environment,
+                        r.agent_model.as_deref().unwrap_or("its default model"),
+                        r.reasoning,
+                        r.mode,
                         human(r.memory)
                     ),
                 }));

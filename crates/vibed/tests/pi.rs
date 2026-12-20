@@ -68,7 +68,7 @@ async fn world_with(change: impl FnOnce(&mut vibed::core::Config)) -> World {
         project: "app".into(),
         name: "pi-linux".into(),
         agent: Some(AgentKind::Pi),
-        pi_model: Some("mock/mock-model".into()),
+        agent_model: Some("mock/mock-model".into()),
         ..Default::default()
     })
     .unwrap();
@@ -99,7 +99,7 @@ impl World {
                 project: "app".into(),
                 name: "pi-known".into(),
                 agent: Some(AgentKind::Pi),
-                pi_model: Some("xai/grok".into()),
+                agent_model: Some("xai/grok".into()),
                 ..Default::default()
             })
             .unwrap();
@@ -1550,17 +1550,17 @@ async fn a_profile_moves_between_agents_and_environments_on_the_owners_word() {
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(back.pi_model.as_deref(), Some("mock/mock-model"));
+    assert_eq!(back.agent_model.as_deref(), Some("mock/mock-model"));
     let claude = set(ProfileUpdateParams {
         agent: Some(AgentKind::Claude),
         ..Default::default()
     })
     .unwrap();
-    assert_eq!((claude.mode, claude.pi_model), (Mode::Auto, None));
+    assert_eq!((claude.mode, claude.agent_model), (Mode::Auto, None));
     // A bad model is refused, before anything's saved.
     let e = set(ProfileUpdateParams {
         agent: Some(AgentKind::Pi),
-        pi_model: Some("--bad".into()),
+        agent_model: Some("--bad".into()),
         ..Default::default()
     })
     .unwrap_err();
@@ -1587,11 +1587,11 @@ async fn a_bare_model_id_saves_and_goes_to_pi_as_it_is() {
         .update_profile(ProfileUpdateParams {
             project: "app".into(),
             profile: "pi-linux".into(),
-            pi_model: Some("deepseek-v4.1-flash".into()),
+            agent_model: Some("deepseek-v4.1-flash".into()),
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(saved.pi_model.as_deref(), Some("deepseek-v4.1-flash"));
+    assert_eq!(saved.agent_model.as_deref(), Some("deepseek-v4.1-flash"));
     let a = w.start("hello").await;
     let r = a.agent.clone();
     let args = w.started_with(&r, "args");
@@ -1612,7 +1612,7 @@ async fn a_model_pi_wont_take_is_said_in_pis_words() {
         .update_profile(ProfileUpdateParams {
             project: "app".into(),
             profile: "pi-linux".into(),
-            pi_model: Some("no-such-model".into()),
+            agent_model: Some("no-such-model".into()),
             ..Default::default()
         })
         .unwrap();
@@ -1661,7 +1661,7 @@ async fn a_model_pi_wont_take_is_said_in_pis_words() {
         .update_profile(ProfileUpdateParams {
             project: "app".into(),
             profile: "pi-linux".into(),
-            pi_model: Some("mock/mock-model".into()),
+            agent_model: Some("mock/mock-model".into()),
             ..Default::default()
         })
         .unwrap();
@@ -1723,7 +1723,7 @@ async fn what_an_exited_pi_left_is_read_again_only_when_it_changes() {
         .update_profile(ProfileUpdateParams {
             project: "app".into(),
             profile: "pi-linux".into(),
-            pi_model: Some("no-such-model".into()),
+            agent_model: Some("no-such-model".into()),
             ..Default::default()
         })
         .unwrap();
@@ -1771,7 +1771,7 @@ async fn a_bare_model_id_with_no_login_says_so_at_the_start() {
         .update_profile(ProfileUpdateParams {
             project: "app".into(),
             profile: "pi-linux".into(),
-            pi_model: Some("deepseek-v4.1-flash".into()),
+            agent_model: Some("deepseek-v4.1-flash".into()),
             ..Default::default()
         })
         .unwrap();
@@ -1932,7 +1932,7 @@ impl NoPi {
                 project: "app".into(),
                 name: "pi-native".into(),
                 agent: Some(AgentKind::Pi),
-                pi_model: Some("mock/mock-model".into()),
+                agent_model: Some("mock/mock-model".into()),
                 ..Default::default()
             })
             .unwrap();

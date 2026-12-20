@@ -1,0 +1,22 @@
+{
+  "description": "Codex and Antigravity can't run in a linux VM on a Mac, so a profile that would put one there is refused.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 162,
+    "method": "profiles.create",
+    "params": {
+      "project": "app",
+      "name": "codex-vm",
+      "agent": "codex",
+      "environment": "linux"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 162,
+    "error": {
+      "code": -32602,
+      "message": "Invalid params: `codex-vm` would run Codex in a linux VM, which VibeOS can't do yet: use the macos environment, or a Linux host"
+    }
+  }
+}

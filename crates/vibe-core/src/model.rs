@@ -83,17 +83,84 @@ names! {
 }
 
 names! {
-    /// Which coding agent a profile runs (PRD: Profiles): Claude Code, or
-    /// Pi. Missing from a profile or an agent that predates Pi, which is
-    /// then Claude's.
+    /// Which coding agent a profile runs (PRD: Profiles): Claude Code, Pi,
+    /// OpenAI's Codex CLI or Google's Antigravity CLI. Missing from a profile
+    /// or an agent that predates Pi, which is then Claude's.
+    ///
+    /// What differs between them is said here, once, as facts of the kind:
+    /// nothing else decides by name what an agent can be asked for. How each
+    /// is started and where it keeps its state is `vibe-env`'s, a module a
+    /// kind.
     #[derive(Default)]
-    AgentKind { #[default] Claude = "claude", Pi = "pi" }
+    AgentKind {
+        #[default] Claude = "claude",
+        Pi = "pi",
+        Codex = "codex",
+        Antigravity = "antigravity",
+    }
 }
 
 impl AgentKind {
     /// Whether it's the default, which the socket leaves out.
     pub fn is_claude(&self) -> bool {
         *self == AgentKind::Claude
+    }
+
+    /// Its own name, as people know it.
+    pub fn title(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "Claude Code",
+            AgentKind::Pi => "Pi",
+            AgentKind::Codex => "Codex",
+            AgentKind::Antigravity => "Antigravity",
+        }
+    }
+
+    /// The command it's run by, as it's looked for on a host.
+    pub fn program(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "claude",
+            AgentKind::Pi => "pi",
+            AgentKind::Codex => "codex",
+            AgentKind::Antigravity => "agy",
+        }
+    }
+
+    /// Whether its model is named in `agent_model`, as the agent itself takes
+    /// it, with none for the agent's own default. Claude's is one of [`Model`].
+    pub fn names_its_model(self) -> bool {
+        self != AgentKind::Claude
+    }
+
+    /// Whether it has permission modes, so a profile's [`Mode`] is a choice.
+    /// Pi never asks before a tool runs, so its mode is always `bypass`.
+    pub fn has_modes(self) -> bool {
+        self != AgentKind::Pi
+    }
+
+    /// Whether it can run in a `linux` VM on a Mac, which takes a managed
+    /// layer for it and a way for its login to reach every VM. Codex and
+    /// Antigravity have neither yet: they run natively, in `macos` and on a
+    /// Linux host.
+    pub fn runs_in_vms(self) -> bool {
+        matches!(self, AgentKind::Claude | AgentKind::Pi)
+    }
+
+    /// The reasoning levels this agent has, lowest first: what a profile of
+    /// it may be set to, and what a picker offers. Only Antigravity can be
+    /// told to do none.
+    pub fn reasoning_levels(self) -> &'static [Reasoning] {
+        use Reasoning::{High, Low, Max, Medium, None, Xhigh};
+        match self {
+            AgentKind::Antigravity => &[None, Low, Medium, High, Xhigh, Max],
+            _ => &[Low, Medium, High, Xhigh, Max],
+        }
+    }
+
+    /// Whether `vibed` chooses the id of a session it starts. Codex and
+    /// Antigravity choose their own, which is read from where they write it.
+    pub fn takes_a_session_id(self) -> bool {
+        matches!(self, AgentKind::Claude | AgentKind::Pi)
     }
 }
 
@@ -104,20 +171,32 @@ names! {
 }
 
 names! {
-    /// Claude's `--model`. A Pi profile names its model in `pi_model`.
+    /// Claude's `--model`. Any other agent's profile names its model in
+    /// `agent_model`.
     Model { Opus = "opus", Sonnet = "sonnet", Fable = "fable" }
 }
 
 names! {
-    /// Claude's `--effort`, and Pi's `--thinking`, which takes the same
-    /// names.
-    Reasoning { Low = "low", Medium = "medium", High = "high", Xhigh = "xhigh", Max = "max" }
+    /// Claude's `--effort`, Pi's `--thinking`, Codex's
+    /// `model_reasoning_effort` and Antigravity's `--effort`, each given by
+    /// the agent's own name for it. Not every agent has every level:
+    /// [`AgentKind::reasoning_levels`].
+    Reasoning {
+        None = "none",
+        Low = "low",
+        Medium = "medium",
+        High = "high",
+        Xhigh = "xhigh",
+        Max = "max",
+    }
 }
 
 names! {
-    /// Claude's permission mode: `auto`, or `bypass`
-    /// (`--dangerously-skip-permissions`). Pi never asks before a tool
-    /// runs, so a Pi profile is always `bypass`.
+    /// The permission mode: `auto`, or `bypass`. For Claude, its auto mode or
+    /// `--dangerously-skip-permissions`; for Codex, `--approve-for-me` or
+    /// `--dangerously-bypass-approvals-and-sandbox`; for Antigravity,
+    /// `--mode auto` or `--dangerously-skip-permissions`. Pi never asks before
+    /// a tool runs, so a Pi profile is always `bypass`.
     Mode { Auto = "auto", Bypass = "bypass" }
 }
 
@@ -359,7 +438,7 @@ names! {
     /// its login; system sleep off, on a Mac; on a Linux host, `vibed` staying
     /// up while the owner's logged out (lingering); Tailscale, which is
     /// optional; on a Mac, the Linux base image and Claude Code for linux
-    /// agents; and Pi, which is optional too.
+    /// agents; and Pi, Codex and Antigravity, each optional too.
     CheckId {
         Git = "git",
         Gh = "gh",
@@ -369,6 +448,8 @@ names! {
         Power = "power",
         Linger = "linger",
         Tailscale = "tailscale",
+        Codex = "codex",
+        Antigravity = "antigravity",
         Linux = "linux",
         Pi = "pi",
     }
@@ -433,11 +514,12 @@ pub struct Profile {
     /// what was saved before Pi still reads the same.
     #[serde(default, skip_serializing_if = "AgentKind::is_claude")]
     pub agent: AgentKind,
-    /// A Pi profile's model, as Pi is to be given it: `provider/id` or a bare id.
-    /// Without one, Pi uses what its own settings and logins give: VibeOS doesn't
-    /// pick a provider.
+    /// The model of a profile that isn't Claude's, as its agent is to be given
+    /// it: Pi's `provider/id` or bare id, Codex's `gpt-5.2-codex`, Antigravity's
+    /// `gemini-4-neon-high`. Without one, the agent uses what its own settings
+    /// and logins give: VibeOS doesn't pick a provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pi_model: Option<String>,
+    pub agent_model: Option<String>,
 }
 
 fn shared_services_on() -> bool {
@@ -460,7 +542,7 @@ impl Profile {
             memory: DEFAULT_PROFILE_MEMORY,
             shared_services: true,
             agent: AgentKind::Claude,
-            pi_model: None,
+            agent_model: None,
         }
     }
 
@@ -473,19 +555,29 @@ impl Profile {
                 self.name
             ));
         }
-        match self.agent {
-            AgentKind::Claude => {
-                if self.pi_model.is_some() {
-                    return Err(format!(
-                        "`{}` runs Claude, so it can't have a Pi model",
-                        self.name
-                    ));
-                }
+        if self.environment == Environment::Linux && host_os == "macos" && !self.agent.runs_in_vms()
+        {
+            return Err(format!(
+                "`{}` would run {} in a linux VM, which VibeOS can't do yet: use the macos \
+                 environment, or a Linux host",
+                self.name,
+                self.agent.title()
+            ));
+        }
+        match &self.agent_model {
+            Some(_) if !self.agent.names_its_model() => {
+                return Err(format!(
+                    "`{}` runs Claude, whose model is opus, sonnet or fable: it can't have \
+                     another agent's",
+                    self.name
+                ));
             }
+            Some(model) => validate_agent_model(self.agent, model)?,
+            None => {}
+        }
+        match self.agent {
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => {}
             AgentKind::Pi => {
-                if let Some(model) = &self.pi_model {
-                    validate_pi_model(model)?;
-                }
                 // The same opt-in as Claude's bypass on the Mac: Pi never
                 // asks, and `macos` has no file sandbox.
                 if self.environment == Environment::Macos && self.mode != Mode::Bypass {
@@ -504,6 +596,20 @@ impl Profile {
                 }
             }
         }
+        if !self.agent.reasoning_levels().contains(&self.reasoning) {
+            return Err(format!(
+                "`{}` runs {}, which has no `{}` reasoning level: it has {}",
+                self.name,
+                self.agent.title(),
+                self.reasoning,
+                self.agent
+                    .reasoning_levels()
+                    .iter()
+                    .map(|r| r.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         validate_memory(self.memory)
     }
 }
@@ -516,34 +622,38 @@ impl Profile {
     /// puts Pi there: a `bypass` left from `linux` doesn't count, nor does it
     /// carry over to Claude, which goes back to `auto`.
     pub fn settle_mode(&mut self, was: Option<(AgentKind, Environment)>, asked: Option<Mode>) {
-        self.mode = match (self.agent, self.environment) {
-            (AgentKind::Pi, Environment::Linux) => Mode::Bypass,
-            (AgentKind::Pi, Environment::Macos) => {
-                if was == Some((AgentKind::Pi, Environment::Macos)) {
+        self.mode = match (self.agent.has_modes(), self.environment) {
+            (false, Environment::Linux) => Mode::Bypass,
+            (false, Environment::Macos) => {
+                if was == Some((self.agent, Environment::Macos)) {
                     asked.unwrap_or(self.mode)
                 } else {
                     asked.unwrap_or(Mode::Auto)
                 }
             }
-            (AgentKind::Claude, _) => match was {
-                Some((AgentKind::Pi, _)) => asked.unwrap_or(Mode::Auto),
+            // A mode is a choice here. One that was only ever the lack of a
+            // choice doesn't come along from an agent that has none.
+            // Nor does one chosen for another agent: its bypass was for
+            // that agent, where it ran.
+            (true, _) => match was {
+                Some((before, _)) if before != self.agent => asked.unwrap_or(Mode::Auto),
                 _ => asked.unwrap_or(self.mode),
             },
         };
     }
 }
 
-/// The longest Pi model name there can be, in bytes.
-pub const MAX_PI_MODEL_BYTES: usize = 200;
+/// The longest model name there can be, in bytes.
+pub const MAX_AGENT_MODEL_BYTES: usize = 200;
 
-/// Whether `model` is safe to give Pi as one argument, which is all that's asked
-/// of it: `provider/id`, a bare id, whatever Pi may know now or later. Pi says if
-/// it doesn't know it, once it runs. Never read as an option, split by a shell or
-/// shown with what moves a cursor. `isValidPiModel`, in Swift, is the same rule, and
-/// `protocol/pi-models.json` holds both to it.
-pub fn validate_pi_model(model: &str) -> Result<(), String> {
+/// Whether `model` is safe to give `agent` as one argument, which is all that's
+/// asked of it: Pi's `provider/id`, a bare id, whatever the agent may know now or
+/// later. The agent says if it doesn't know it, once it runs. Never read as an
+/// option, split by a shell or shown with what moves a cursor. `isValidAgentModel`,
+/// in Swift, is the same rule, and `protocol/agent-models.json` holds both to it.
+pub fn validate_agent_model(agent: AgentKind, model: &str) -> Result<(), String> {
     let ok = !model.is_empty()
-        && model.len() <= MAX_PI_MODEL_BYTES
+        && model.len() <= MAX_AGENT_MODEL_BYTES
         && !model.starts_with('-')
         && model.chars().all(|c| {
             !c.is_whitespace() && !c.is_control() && !matches!(c, '\'' | '"' | '`' | '$' | '\\')
@@ -552,9 +662,10 @@ pub fn validate_pi_model(model: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "`{}` isn't a Pi model: it can't be empty, start with -, have spaces or any of \
-             ' \" ` $ \\ in it, or run past {MAX_PI_MODEL_BYTES} bytes",
-            clean_alert(model)
+            "`{}` isn't a {} model: it can't be empty, start with -, have spaces or any of \
+             ' \" ` $ \\ in it, or run past {MAX_AGENT_MODEL_BYTES} bytes",
+            clean_alert(model),
+            agent.title()
         ))
     }
 }
@@ -973,7 +1084,7 @@ mod tests {
         let old = r#"{"name":"p","environment":"linux","model":"opus","reasoning":"high","mode":"auto","memory":4294967296}"#;
         let p: Profile = serde_json::from_str(old).unwrap();
         assert_eq!(p.agent, AgentKind::Claude);
-        assert_eq!(p.pi_model, None);
+        assert_eq!(p.agent_model, None);
         // And they say what they always said, so nothing older misreads them.
         assert_eq!(
             serde_json::to_value(&p).unwrap(),
@@ -986,7 +1097,7 @@ mod tests {
         let pi = |environment, mode, model: Option<&str>| Profile {
             agent: AgentKind::Pi,
             mode,
-            pi_model: model.map(str::to_owned),
+            agent_model: model.map(str::to_owned),
             ..Profile::with_defaults("pi-linux", environment)
         };
         let on_linux = pi(Environment::Linux, Mode::Bypass, Some("openai/gpt-5"));
@@ -994,7 +1105,7 @@ mod tests {
         assert_eq!(on_linux.validate("linux"), Ok(()));
         let wire = serde_json::to_value(&on_linux).unwrap();
         assert_eq!(wire["agent"], "pi");
-        assert_eq!(wire["pi_model"], "openai/gpt-5");
+        assert_eq!(wire["agent_model"], "openai/gpt-5");
         // No model is fine: VibeOS doesn't pick one.
         assert_eq!(
             pi(Environment::Linux, Mode::Bypass, None).validate("linux"),
@@ -1016,10 +1127,15 @@ mod tests {
         );
         // A Pi model on a Claude profile means nothing, so it's refused.
         let claude = Profile {
-            pi_model: Some("openai/gpt-5".into()),
+            agent_model: Some("openai/gpt-5".into()),
             ..Profile::with_defaults("c", Environment::Linux)
         };
-        assert!(claude.validate("linux").unwrap_err().contains("Pi model"));
+        assert!(
+            claude
+                .validate("linux")
+                .unwrap_err()
+                .contains("another agent's")
+        );
     }
 
     #[test]
@@ -1096,11 +1212,116 @@ mod tests {
         );
     }
 
-    /// The list Swift's `isValidPiModel` is held to as well.
+    /// The list Swift's `isValidAgentModel` is held to as well.
+    /// Codex and Antigravity ask, so their mode is a choice; they name their
+    /// own model; and they run natively, not in a VM on a Mac.
+    #[test]
+    fn a_mode_doesnt_go_along_to_another_agent() {
+        // Bypass in a VM was Claude's, there: Codex on the Mac starts in auto
+        // unless the call that puts it there says otherwise.
+        let mut p = Profile {
+            mode: Mode::Bypass,
+            ..Profile::with_defaults("p", Environment::Linux)
+        };
+        let was = Some((p.agent, p.environment));
+        p.agent = AgentKind::Codex;
+        p.environment = Environment::Macos;
+        p.settle_mode(was, None);
+        assert_eq!(p.mode, Mode::Auto);
+        p.mode = Mode::Bypass;
+        p.settle_mode(was, Some(Mode::Bypass));
+        assert_eq!(p.mode, Mode::Bypass, "asked for");
+        // The same agent keeps what it had.
+        let was = Some((p.agent, p.environment));
+        p.settle_mode(was, None);
+        assert_eq!(p.mode, Mode::Bypass);
+    }
+
+    #[test]
+    fn a_profile_takes_only_a_reasoning_level_its_agent_has() {
+        for kind in AgentKind::ALL {
+            for level in Reasoning::ALL {
+                let p = Profile {
+                    agent: *kind,
+                    reasoning: *level,
+                    mode: Mode::Bypass,
+                    ..Profile::with_defaults("p", Environment::Macos)
+                };
+                let has = *level != Reasoning::None || *kind == AgentKind::Antigravity;
+                assert_eq!(kind.reasoning_levels().contains(level), has);
+                assert_eq!(p.validate("macos").is_ok(), has, "{kind} {level}");
+            }
+        }
+        let p = Profile {
+            reasoning: Reasoning::None,
+            ..Profile::with_defaults("p", Environment::Linux)
+        };
+        assert_eq!(
+            p.validate("macos").unwrap_err(),
+            "`p` runs Claude Code, which has no `none` reasoning level: it has low, medium, high, \
+             xhigh, max"
+        );
+    }
+
+    #[test]
+    fn codex_and_antigravity_profiles() {
+        for (kind, model) in [
+            (AgentKind::Codex, "gpt-5.2-codex"),
+            (AgentKind::Antigravity, "gemini-4-neon-high"),
+        ] {
+            let p = Profile {
+                agent: kind,
+                agent_model: Some(model.into()),
+                ..Profile::with_defaults("p", Environment::Macos)
+            };
+            assert_eq!(p.validate("macos"), Ok(()), "{kind}");
+            for mode in Mode::ALL {
+                let p = Profile {
+                    mode: *mode,
+                    ..p.clone()
+                };
+                assert_eq!(p.validate("macos"), Ok(()), "{kind} {mode}");
+            }
+            // On a Linux host, `linux` is a cgroup: native too.
+            let host = Profile {
+                environment: Environment::Linux,
+                ..p.clone()
+            };
+            assert_eq!(host.validate("linux"), Ok(()), "{kind}");
+            let said = host.validate("macos").unwrap_err();
+            assert!(
+                said.contains("linux VM") && said.contains(kind.title()),
+                "{said}"
+            );
+            let wire = serde_json::to_value(&p).unwrap();
+            assert_eq!(wire["agent"], kind.as_str());
+            assert_eq!(wire["agent_model"], model);
+            assert_eq!(serde_json::from_value::<Profile>(wire).unwrap(), p);
+            let bad = Profile {
+                agent_model: Some("--help".into()),
+                ..p.clone()
+            };
+            assert!(bad.validate("macos").unwrap_err().contains(kind.title()));
+            assert!(kind.has_modes() && kind.names_its_model());
+            assert!(!kind.runs_in_vms() && !kind.takes_a_session_id());
+        }
+        // A mode chosen for another agent doesn't come along, Pi's or Claude's.
+        let mut p = Profile {
+            agent: AgentKind::Codex,
+            mode: Mode::Bypass,
+            ..Profile::with_defaults("p", Environment::Macos)
+        };
+        p.settle_mode(Some((AgentKind::Claude, Environment::Macos)), None);
+        assert_eq!(p.mode, Mode::Auto);
+        p.mode = Mode::Bypass;
+        p.settle_mode(Some((AgentKind::Pi, Environment::Macos)), None);
+        assert_eq!(p.mode, Mode::Auto);
+    }
+
     #[test]
     fn pi_models() {
         let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../../protocol/pi-models.json")).unwrap();
+            serde_json::from_str(include_str!("../../../protocol/agent-models.json")).unwrap();
         let list = |name: &str| -> Vec<String> {
             let list = cases[name].as_array().unwrap();
             assert!(!list.is_empty(), "{name}");
@@ -1109,21 +1330,28 @@ mod tests {
                 .collect()
         };
         for good in list("accepted") {
-            assert_eq!(validate_pi_model(&good), Ok(()), "{good:?}");
+            assert_eq!(
+                validate_agent_model(AgentKind::Pi, &good),
+                Ok(()),
+                "{good:?}"
+            );
         }
         for bad in list("refused") {
-            assert!(validate_pi_model(&bad).is_err(), "{bad:?}");
+            assert!(
+                validate_agent_model(AgentKind::Pi, &bad).is_err(),
+                "{bad:?}"
+            );
         }
         // The cap, in bytes.
-        let longest = "x".repeat(MAX_PI_MODEL_BYTES);
-        assert_eq!(validate_pi_model(&longest), Ok(()));
-        assert!(validate_pi_model(&format!("{longest}x")).is_err());
-        assert!(validate_pi_model(&format!("{}é", &longest[1..])).is_err());
+        let longest = "x".repeat(MAX_AGENT_MODEL_BYTES);
+        assert_eq!(validate_agent_model(AgentKind::Pi, &longest), Ok(()));
+        assert!(validate_agent_model(AgentKind::Pi, &format!("{longest}x")).is_err());
+        assert!(validate_agent_model(AgentKind::Pi, &format!("{}é", &longest[1..])).is_err());
     }
 
     #[test]
     fn a_refused_model_is_said_without_its_control_characters() {
-        let said = validate_pi_model("a\u{1b}[2Jb").unwrap_err();
+        let said = validate_agent_model(AgentKind::Pi, "a\u{1b}[2Jb").unwrap_err();
         assert!(said.contains("a[2Jb"), "{said}");
         assert!(!said.contains('\u{1b}'), "{said}");
     }

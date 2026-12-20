@@ -81,9 +81,11 @@ commands:
               it, a removal that would delete one is refused
   profile list PROJECT  a project's profiles
   profile create PROJECT NAME [--environment linux|macos] [--model opus|sonnet|fable]
-              [--reasoning low|medium|high|xhigh|max] [--mode auto|bypass]
-              [--memory 4G] [--shared-services on|off] [--agent claude|pi]
-              [--pi-model MODEL]
+              [--reasoning low|medium|high|xhigh|max, and none for antigravity] [--mode auto|bypass]
+              [--memory 4G] [--shared-services on|off] [--agent claude|pi|codex|antigravity]
+              [--agent-model MODEL]
+              codex and antigravity run the one you installed and signed in
+              to, in the macos environment or on a Linux host
   profile set PROJECT PROFILE [--name NEW] [the same settings]
   profile delete PROJECT PROFILE
               project and profile take --host NAME for a Linux host this one

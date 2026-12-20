@@ -79,9 +79,8 @@ use crate::disk::{self, Meter};
 use crate::mounts;
 use crate::tree::{self, SHIM_NAME, SessionTree};
 use crate::{
-    AgentHome, AgentSpec, Backend, Capabilities, ClaudeHome, Compartment, EnvError, Handle, Launch,
-    Limit, Limiter, Limits, Proc, Result, Run, RunOutput, Sleeper, TerminalEnd, Usage, Woke,
-    native,
+    AgentHome, AgentSpec, Backend, Capabilities, Compartment, EnvError, Handle, Launch, Limit,
+    Limiter, Limits, Proc, Result, Run, RunOutput, Sleeper, TerminalEnd, Usage, Woke, native,
 };
 
 /// Where an agent's mode (running, asleep or paused, and why) and the
@@ -1111,13 +1110,7 @@ impl Compartment for Cgroups {
             agent_ref: spec.agent_ref.clone(),
             agent_dir: spec.agent_dir.clone(),
             worktree: spec.worktree.clone(),
-            home: match spec.agent {
-                AgentKind::Claude => AgentHome::Claude(ClaudeHome::user(&self.home)),
-                AgentKind::Pi => AgentHome::Pi(crate::PiHome::user(
-                    crate::pi::own_dir(&self.home),
-                    &spec.worktree,
-                )),
-            },
+            home: AgentHome::user(spec.agent, &self.home, &spec.worktree),
             session: None,
         };
         let agent = self.agent(&h);
@@ -1184,6 +1177,9 @@ impl Compartment for Cgroups {
         let program = match launch.agent {
             AgentKind::Claude => self.claude()?,
             AgentKind::Pi => self.pi()?,
+            kind @ (AgentKind::Codex | AgentKind::Antigravity) => {
+                crate::own_program(kind, &self.path, &self.home, "on this server")?
+            }
         };
         let unit = self.unit(&h.agent_ref);
         let cg = self.cgroup_of(&sd, &unit);
@@ -1891,7 +1887,7 @@ mod tests {
             agent_ref: "a".into(),
             agent_dir: dir.path().to_owned(),
             worktree: dir.path().to_owned(),
-            home: AgentHome::Claude(ClaudeHome::user(dir.path())),
+            home: AgentHome::Claude(crate::ClaudeHome::user(dir.path())),
             session: None,
         };
         let agent = Agent::new(&h);

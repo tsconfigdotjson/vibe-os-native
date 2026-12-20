@@ -1278,7 +1278,7 @@ impl Node {
                 project: "app".into(),
                 name: name.into(),
                 agent: Some(AgentKind::Pi),
-                pi_model: Some("mock/mock-model".into()),
+                agent_model: Some("mock/mock-model".into()),
                 shared_services: (!on).then_some(false),
                 ..Default::default()
             })

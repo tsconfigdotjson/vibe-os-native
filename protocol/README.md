@@ -7,7 +7,7 @@ truth for that contract. Both implementations are tested against it:
 | File | What it pins |
 | --- | --- |
 | `vibed-rpc.json` | Protocol version, framing, socket paths, the methods with their param and result types, the notifications the daemon sends, the error codes, the enums and their values, the exact field names of every type, which fields may be absent, and which fields hold other types (`nested`) |
-| `pi-models.json` | What a Pi profile's model may be: names accepted and refused. vibed's `validate_pi_model` and Swift's `isValidPiModel` each test against this list |
+| `agent-models.json` | What a profile's `agent_model` may be, for Pi, Codex or Antigravity: names accepted and refused. vibed's `validate_agent_model` and Swift's `isValidAgentModel` each test against this list |
 | `examples/*.json` | Golden exchanges: a `request` (or a malformed `request_raw` line), the exact `response` (`null` for none) and any `events` the daemon sends after it; or a `notification` the daemon sends unasked |
 | `examples/frames/call-accepted.json` | The `call.accepted` frame a peer sends ahead of an answer, beside the call it's for: apart, as it's not part of the examples' session |
 

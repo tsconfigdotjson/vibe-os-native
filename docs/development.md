@@ -74,6 +74,13 @@ VibeOS signs nobody in to Pi. `vibe pi` reports its logins, and signing in is Pi
 `/login`: run `pi` in `vibe toolbox` for `linux` agents on a Mac, and on the machine itself
 otherwise.
 
+Codex and Antigravity are the owner's own installs: VibeOS pins and fetches neither. What
+it takes on trust from them is in `vibe_env::codex` and `vibe_env::antigravity` (their
+flags) and `vibe_core::transcripts` (where their sessions are), and
+`crates/vibed/tests/own_agents_e2e.rs` checks it against the real binaries on a mock model.
+After either moves a version, run that with the new one before relying on it, and move
+`vibe-status`'s agent-tail pin if its transcript changed.
+
 Pi is pinned (`vibe_env::pi_release::PINNED`). Moving the pin means looking again
 at what the new version reads, runs and writes in its agent dir, at what the login
 broker accepts (`vibe_env::pi_logins`), and at the provider keys and screen
@@ -106,7 +113,8 @@ scripts/check-full.sh
 One command for everything: Rust fmt, clippy, build and test; `Cargo.lock`
 against RustSec; the `vibe-guest` cross-build; `cargo check` for the other macOS and Linux
 targets; a `vibed` smoke test; the registry, sessions, agents, MCP and shared services
-against a live `vibed`; real Pi on a mock model; the `linux` backend on real cgroups; on a
+against a live `vibed`; real Pi on a mock model (and real Codex and Antigravity, given
+`VIBE_TEST_CODEX_BIN` and `VIBE_TEST_AGY_BIN`); the `linux` backend on real cgroups; on a
 Mac, the `macos` backend, both Swift packages,
 the Swift contract tests, signing with the virtualization entitlement,
 smoke tests of `vibe-vm` and `VibeOS.app` against a live `vibed`, the menu

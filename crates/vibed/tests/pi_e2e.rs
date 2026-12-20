@@ -115,7 +115,7 @@ async fn world(pi: PathBuf) -> World {
         project: "app".into(),
         name: "pi-linux".into(),
         agent: Some(AgentKind::Pi),
-        pi_model: Some("mock/mock-model".into()),
+        agent_model: Some("mock/mock-model".into()),
         ..Default::default()
     })
     .unwrap();
@@ -416,7 +416,7 @@ async fn a_real_pi_lives_a_whole_life_on_a_mock_model() {
             project: "app".into(),
             name: "pi-nokey".into(),
             agent: Some(AgentKind::Pi),
-            pi_model: Some("nokey/mock-model".into()),
+            agent_model: Some("nokey/mock-model".into()),
             ..Default::default()
         })
         .unwrap();
@@ -567,7 +567,7 @@ async fn a_real_pi_decides_what_a_model_is() {
                 project: "app".into(),
                 name: name.into(),
                 agent: Some(AgentKind::Pi),
-                pi_model: Some(model.into()),
+                agent_model: Some(model.into()),
                 ..Default::default()
             })
             .unwrap();

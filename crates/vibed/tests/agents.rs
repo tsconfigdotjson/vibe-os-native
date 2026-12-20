@@ -1054,7 +1054,8 @@ async fn a_silent_tool_call_is_busy_until_its_screen_shows_a_dialog() {
     let w = world_with(|c| c.clock = Arc::new(vibe_core::time::now)).await;
     let a = w.core.start_agent(start("hello")).await.unwrap();
     w.wait_screen(&a.agent, "Ready.");
-    // Claude in auto mode, 30 s into `sleep 60`.
+    // Claude 30 s into `sleep 60`, in the mode that asks: in auto mode
+    // agent-tail no longer guesses a prompt at all (agent-tail#133).
     let transcript = w
         .claude(&a.agent)
         .transcript(Path::new(&a.worktree), &a.session_id);
@@ -1067,7 +1068,7 @@ async fn a_silent_tool_call_is_busy_until_its_screen_shows_a_dialog() {
     );
     lines += &entry(
         serde_json::json!({"type": "assistant", "sessionId": a.session_id,
-        "cwd": a.worktree, "permissionMode": "auto", "timestamp": vibe_core::time::rfc3339(at),
+        "cwd": a.worktree, "permissionMode": "default", "timestamp": vibe_core::time::rfc3339(at),
         "message": {"id": "m1", "role": "assistant", "stop_reason": "tool_use",
             "content": [{"type": "tool_use", "id": "toolu_s", "name": "Bash",
                 "input": {"command": "sleep 60"}}]}}),

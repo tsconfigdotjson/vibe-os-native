@@ -1977,7 +1977,7 @@ fn legacy_agent(home: &std::path::Path, os: &str, agent_ref: &str) {
             starting: false,
             shared_services: true,
             agent: Default::default(),
-            pi_model: None,
+            agent_model: None,
         })
         .unwrap();
 }
