@@ -1144,6 +1144,7 @@ impl Core {
         profile.shared_services = p.shared_services.unwrap_or(profile.shared_services);
         profile.agent = p.agent.unwrap_or(profile.agent);
         profile.agent_model = p.agent_model.filter(|m| !m.is_empty());
+        profile.settle_reasoning(p.reasoning).map_err(invalid)?;
         profile.settle_mode(None, p.mode);
         profile.validate(&self.info.os).map_err(invalid)?;
         let profile = self
@@ -1173,17 +1174,9 @@ impl Core {
         // the agent it was for.
         if was.0 != profile.agent {
             profile.agent_model = None;
-            // Nor a level the new one hasn't got, unless this call names one.
-            if p.reasoning.is_none()
-                && !profile
-                    .agent
-                    .reasoning_levels()
-                    .contains(&profile.reasoning)
-            {
-                profile.reasoning =
-                    Profile::with_defaults(String::new(), profile.environment).reasoning;
-            }
         }
+        // Nor a level the new one hasn't got, unless this call names one.
+        profile.settle_reasoning(p.reasoning).map_err(invalid)?;
         if let Some(model) = p.agent_model {
             profile.agent_model = Some(model).filter(|m| !m.is_empty());
         }

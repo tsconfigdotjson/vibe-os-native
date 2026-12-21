@@ -244,7 +244,6 @@ pub fn agent_args(
             agent_dir,
             resume.then_some(a.session_id.as_str()),
             a.agent_model.as_deref(),
-            a.reasoning.as_str(),
             bypass,
             prompt,
         ),

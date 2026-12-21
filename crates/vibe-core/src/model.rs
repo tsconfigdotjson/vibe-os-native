@@ -147,12 +147,13 @@ impl AgentKind {
     }
 
     /// The reasoning levels this agent has, lowest first: what a profile of
-    /// it may be set to, and what a picker offers. Only Antigravity can be
-    /// told to do none.
+    /// it may be set to, and what a picker offers. Antigravity has none to
+    /// set: its models are named by their level (`gemini-4-neon-low`), and
+    /// given another beside one, it runs its default model instead.
     pub fn reasoning_levels(self) -> &'static [Reasoning] {
-        use Reasoning::{High, Low, Max, Medium, None, Xhigh};
+        use Reasoning::{High, Low, Max, Medium, Xhigh};
         match self {
-            AgentKind::Antigravity => &[None, Low, Medium, High, Xhigh, Max],
+            AgentKind::Antigravity => &[],
             _ => &[Low, Medium, High, Xhigh, Max],
         }
     }
@@ -177,10 +178,10 @@ names! {
 }
 
 names! {
-    /// Claude's `--effort`, Pi's `--thinking`, Codex's
-    /// `model_reasoning_effort` and Antigravity's `--effort`, each given by
-    /// the agent's own name for it. Not every agent has every level:
-    /// [`AgentKind::reasoning_levels`].
+    /// Claude's `--effort`, Pi's `--thinking` and Codex's
+    /// `model_reasoning_effort`, each given by the agent's own name for it.
+    /// Not every agent has every level: [`AgentKind::reasoning_levels`].
+    /// `none` is no agent's now: it was Antigravity's, and may be saved.
     Reasoning {
         None = "none",
         Low = "low",
@@ -596,14 +597,15 @@ impl Profile {
                 }
             }
         }
-        if !self.agent.reasoning_levels().contains(&self.reasoning) {
+        let levels = self.agent.reasoning_levels();
+        // With none to set, what's kept there means nothing.
+        if !levels.is_empty() && !levels.contains(&self.reasoning) {
             return Err(format!(
                 "`{}` runs {}, which has no `{}` reasoning level: it has {}",
                 self.name,
                 self.agent.title(),
                 self.reasoning,
-                self.agent
-                    .reasoning_levels()
+                levels
                     .iter()
                     .map(|r| r.as_str())
                     .collect::<Vec<_>>()
@@ -615,6 +617,26 @@ impl Profile {
 }
 
 impl Profile {
+    /// Keeps the reasoning level true to the agent, with `asked` the level
+    /// this call named: one the agent hasn't got goes back to the usual, and
+    /// one asked of an agent with none to set is refused, rather than taken
+    /// and never used.
+    pub fn settle_reasoning(&mut self, asked: Option<Reasoning>) -> Result<(), String> {
+        let levels = self.agent.reasoning_levels();
+        if levels.is_empty() && asked.is_some() {
+            return Err(format!(
+                "`{}` runs {}, which has no reasoning level to set: it's part of its model's name, \
+                 such as gemini-4-neon-low",
+                self.name,
+                self.agent.title()
+            ));
+        }
+        if asked.is_none() && !levels.contains(&self.reasoning) {
+            self.reasoning = Profile::with_defaults(String::new(), self.environment).reasoning;
+        }
+        Ok(())
+    }
+
     /// Keeps the mode true to the agent, after a change of agent or
     /// environment from `was`, or on a new profile, with `asked` the mode this
     /// call named. Pi has no modes, so in `linux` it's simply `bypass`. On the
@@ -1247,9 +1269,18 @@ mod tests {
                     mode: Mode::Bypass,
                     ..Profile::with_defaults("p", Environment::Macos)
                 };
-                let has = *level != Reasoning::None || *kind == AgentKind::Antigravity;
+                // Antigravity has none to set, and what an older one saved
+                // is no reason to refuse the profile.
+                let own = *kind == AgentKind::Antigravity;
+                let has = *level != Reasoning::None && !own;
                 assert_eq!(kind.reasoning_levels().contains(level), has);
-                assert_eq!(p.validate("macos").is_ok(), has, "{kind} {level}");
+                assert_eq!(p.validate("macos").is_ok(), has || own, "{kind} {level}");
+                let mut asked = p.clone();
+                assert_eq!(asked.settle_reasoning(Some(*level)).is_err(), own);
+                let mut kept = p.clone();
+                kept.settle_reasoning(None).unwrap();
+                let usual = if has { *level } else { Reasoning::High };
+                assert_eq!(kept.reasoning, usual, "{kind} {level}");
             }
         }
         let p = Profile {

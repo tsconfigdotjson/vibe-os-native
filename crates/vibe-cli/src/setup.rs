@@ -421,12 +421,16 @@ pub(crate) fn describe_profile(p: &Profile) -> String {
                 .unwrap_or_else(|| "its default model".to_owned()),
         ),
     };
+    // Antigravity's level is in its model's name.
+    let reasoning = match p.agent.reasoning_levels() {
+        [] => String::new(),
+        _ => format!("{} reasoning, ", p.reasoning),
+    };
     format!(
-        "{}  {agent}{}, {}, {} reasoning, {} mode, {}",
+        "{}  {agent}{}, {}, {reasoning}{} mode, {}",
         p.name,
         p.environment,
         model,
-        p.reasoning,
         p.mode,
         format_size(p.memory).unwrap_or_else(|| format!("{} bytes", p.memory))
     ) + if p.shared_services {

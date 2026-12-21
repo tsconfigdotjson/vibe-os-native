@@ -229,12 +229,15 @@ fn settings(worktree: &Path, agent_dir: &Path) -> String {
 /// session runs in Antigravity's `auto` mode, which falls back to asking where
 /// it can't be had. The prompt is one argument with its flag, so one starting
 /// with `-` is never taken for an option.
+///
+/// There's no `--effort`: `agy models` names a model for each level
+/// (`gemini-4-neon-low`), and with a level that isn't the model's own, or a
+/// model that takes none, `agy` says so and runs its default model instead.
 pub fn args(
     worktree: &Path,
     agent_dir: &Path,
     conversation: Option<&str>,
     model: Option<&str>,
-    effort: &str,
     bypass: bool,
     prompt: Option<&str>,
 ) -> Vec<String> {
@@ -249,7 +252,6 @@ pub fn args(
     if let Some(model) = model {
         args.extend(["--model".to_owned(), model.to_owned()]);
     }
-    args.extend(["--effort".to_owned(), effort.to_owned()]);
     if bypass {
         args.push("--dangerously-skip-permissions".to_owned());
     } else {
@@ -347,7 +349,6 @@ mod tests {
                 agent_dir,
                 None,
                 Some("gemini-4-neon-high"),
-                "xhigh",
                 false,
                 Some("-fix the build")
             ),
@@ -357,23 +358,19 @@ mod tests {
                 trusted,
                 "--model",
                 "gemini-4-neon-high",
-                "--effort",
-                "xhigh",
                 "--mode",
                 "auto",
                 "--prompt-interactive=-fix the build",
             ]
         );
         assert_eq!(
-            args(worktree, agent_dir, Some(ID), None, "low", true, None),
+            args(worktree, agent_dir, Some(ID), None, true, None),
             [
                 "--no-server",
                 "--settings",
                 trusted,
                 "--conversation",
                 ID,
-                "--effort",
-                "low",
                 "--dangerously-skip-permissions",
             ]
         );

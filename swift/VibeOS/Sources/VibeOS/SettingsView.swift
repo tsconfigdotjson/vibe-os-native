@@ -528,14 +528,19 @@ struct ProfileRow: View {
                     }
                 }
                 // Five levels don't fit a segmented control here, so a
-                // bordered pop-up, as New Agent's are.
-                LabeledContent(shown.kind == .pi ? "Thinking" : "Reasoning") {
-                    PopUp(
-                        label: shown.kind == .pi ? "Thinking" : "Reasoning",
-                        items: shown.kind.reasoningLevels.map { PopUp<ReasoningLevel>.Item(title: $0.title, value: $0) },
-                        selection: binding(\.reasoning, \.reasoning)
-                    )
-                    .frame(width: 140)
+                // bordered pop-up, as New Agent's are. Antigravity's level is
+                // in its model's name, so there's none to pick.
+                if !shown.kind.reasoningLevels.isEmpty {
+                    LabeledContent(shown.kind == .pi ? "Thinking" : "Reasoning") {
+                        PopUp(
+                            label: shown.kind == .pi ? "Thinking" : "Reasoning",
+                            items: shown.kind.reasoningLevels.map {
+                                PopUp<ReasoningLevel>.Item(title: $0.title, value: $0)
+                            },
+                            selection: binding(\.reasoning, \.reasoning)
+                        )
+                        .frame(width: 140)
+                    }
                 }
                 if shown.kind.hasModes {
                     Picker("Mode", selection: binding(\.mode, \.mode)) {
@@ -592,6 +597,15 @@ struct ProfileRow: View {
                     )
                     .font(.callout)
                     .foregroundStyle(shown.environment == .macos ? Palette.attention : Color.secondary)
+                    if shown.kind == .antigravity {
+                        // agy puts the account's admin policy above the flag.
+                        Text(
+                            "If your organization's policy requires commands to be reviewed, Antigravity "
+                                + "asks anyway."
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    }
                 }
                 ErrorText(error: error)
                 HStack {
