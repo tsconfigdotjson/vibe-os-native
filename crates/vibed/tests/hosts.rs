@@ -615,16 +615,14 @@ async fn a_slow_call_thats_not_an_agents_isnt_held_to_the_accept_deadline() {
     let gh = common::fake_gh(&bin, &remotes);
     // Over the deadline, a clone that's slow.
     let slow = bin.join("slow-gh");
-    std::fs::write(
+    vibe_testkit::write_executable(
         &slow,
         format!(
             "#!/bin/sh\ncase \"$1 $2\" in \"repo clone\") sleep 6 ;; esac\nexec {} \"$@\"\n",
             gh.display()
         ),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
+
     let w = world_with(move |c| c.gh = slow.into()).await;
     w.add_host().await;
     w.link().await;

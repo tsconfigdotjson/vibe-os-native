@@ -1438,7 +1438,6 @@ impl crate::core::Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// Codex's catalog is a megabyte on a line and growing: all of a longer
     /// one is read, apart from what's said beside it, and one that never ends
@@ -2052,8 +2051,7 @@ rmdir "{h}""#,
 
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&p, format!("#!/bin/sh\n{body}\n"));
         p
     }
 

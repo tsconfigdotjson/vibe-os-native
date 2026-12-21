@@ -431,7 +431,6 @@ async fn a_flow_that_cant_start_leaves_nothing_behind() {
 
 #[cfg(target_os = "linux")]
 fn publish_gh(root: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     let version = vibe_env::tools::GH_PINNED;
     let build = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "linux_amd64",
@@ -442,8 +441,7 @@ fn publish_gh(root: &Path) {
     let staging = root.join("staging");
     fs::create_dir_all(staging.join(&folder).join("bin")).unwrap();
     let bin = staging.join(&folder).join("bin/gh");
-    fs::write(&bin, "#!/bin/sh\necho 'not logged in' >&2\nexit 1\n").unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&bin, "#!/bin/sh\necho 'not logged in' >&2\nexit 1\n");
     let release = root.join(format!("download/v{version}"));
     fs::create_dir_all(&release).unwrap();
     let name = format!("{folder}.tar.gz");

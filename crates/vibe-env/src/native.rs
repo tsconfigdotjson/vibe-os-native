@@ -331,11 +331,10 @@ mod tests {
     #[test]
     fn pi_is_asked_about_a_model_with_what_it_would_start_with() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
+
         let tmp = tempfile::tempdir().unwrap();
         let program = tmp.path().join("pi");
-        fs::write(&program, crate::testing::PI_STAND_IN).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&program, crate::testing::PI_STAND_IN);
         let dir = tmp.path().join("agent");
         fs::create_dir_all(&dir).unwrap();
         let mut h = handle(

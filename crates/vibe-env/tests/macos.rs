@@ -50,12 +50,7 @@ struct MacHarness {
 }
 
 fn install(path: &PathBuf, body: &str) {
-    // Written beside its place and renamed in, so no test thread forks
-    // while it's open for writing ("text file busy" on Linux).
-    let tmp = path.with_extension("new");
-    fs::write(&tmp, body).unwrap();
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::rename(&tmp, path).unwrap();
+    vibe_testkit::write_executable(path, body);
 }
 
 impl MacHarness {

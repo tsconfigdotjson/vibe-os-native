@@ -1793,9 +1793,8 @@ mod tests {
     fn pi_build(tmp: &Path, version: &str) -> pi_release::Build {
         let dir = tmp.join(format!("build-{version}"));
         fs::create_dir_all(dir.join("theme")).unwrap();
-        fs::write(dir.join("pi"), format!("pi {version}")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir.join("pi"), fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(dir.join("pi"), format!("pi {version}"));
+
         fs::write(dir.join("theme/dark.json"), "{}").unwrap();
         pi_release::Build {
             version: version.into(),

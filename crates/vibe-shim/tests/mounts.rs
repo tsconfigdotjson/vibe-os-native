@@ -131,7 +131,9 @@ fn sandbox_allowed() -> bool {
 /// can't so much as look in it.
 fn shim_in(dir: &std::path::Path) -> String {
     let copy = dir.join("vibe-shim");
-    std::fs::copy(SHIM, &copy).unwrap();
+    // Not `fs::copy`: the other test may start a process while the copy is
+    // open for writing, and then the shim can't be run ("Text file busy").
+    vibe_testkit::copy_executable(SHIM, &copy);
     copy.to_string_lossy().into_owned()
 }
 

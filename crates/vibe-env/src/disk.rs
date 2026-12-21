@@ -788,6 +788,7 @@ mod tests {
     struct Fake {
         measured: AtomicUsize,
         full: AtomicUsize,
+        updates: AtomicUsize,
         rests: AtomicUsize,
         resets: AtomicUsize,
         changes: AtomicBool,
@@ -807,9 +808,10 @@ mod tests {
         }
         fn measure(&mut self, kind: Kind, _: &mut Walker) -> u64 {
             self.0.measured.fetch_add(1, Ordering::SeqCst);
-            if kind == Kind::Full {
-                self.0.full.fetch_add(1, Ordering::SeqCst);
-            }
+            match kind {
+                Kind::Full => self.0.full.fetch_add(1, Ordering::SeqCst),
+                Kind::Update => self.0.updates.fetch_add(1, Ordering::SeqCst),
+            };
             self.0.bytes.load(Ordering::SeqCst)
         }
         fn rest(&mut self) {
@@ -853,7 +855,10 @@ mod tests {
         // once an interval.
         track.set_running(true);
         until("a first measurement", || track.bytes() == Some(1234));
-        assert_eq!(fake.full.load(Ordering::SeqCst), 1);
+        // The first is a full walk; so is a reconcile, if this thread
+        // waited long enough here for one to have come already.
+        assert!(fake.full.load(Ordering::SeqCst) >= 1);
+        assert_eq!(fake.updates.load(Ordering::SeqCst), 0);
         until("more measurements", || measured(&fake) >= 3);
 
         // Frozen: it keeps the last, and isn't measured however long.
@@ -886,13 +891,16 @@ mod tests {
             Box::new(FakeSource(Arc::clone(&fake))),
         );
         track.set_running(true);
-        until("a first measurement", || measured(&fake) == 1);
-        // Unchanged for several intervals: nothing more.
+        let updates = || fake.updates.load(Ordering::SeqCst);
+        until("a first measurement", || measured(&fake) >= 1);
+        // Unchanged for several intervals: nothing is brought up to date.
+        // Counted by kind, not in all: on a machine busy enough for this
+        // sleep to outlast a reconcile, that full walk comes, as it should.
         std::thread::sleep(interval * 5);
-        assert_eq!(measured(&fake), 1);
+        assert_eq!(updates(), 0);
         // A change is measured within an interval or so.
         fake.changes.store(true, Ordering::SeqCst);
-        until("a measurement of the change", || measured(&fake) >= 2);
+        until("a measurement of the change", || updates() >= 1);
         fake.changes.store(false, Ordering::SeqCst);
         // And unchanged again, a full walk comes with the reconcile.
         let full = fake.full.load(Ordering::SeqCst);

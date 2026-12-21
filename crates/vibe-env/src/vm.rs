@@ -924,7 +924,7 @@ pub fn wait_gone(socket: &Path, timeout: Duration) -> bool {
 mod tests {
     use super::*;
     use std::io::BufRead;
-    use std::os::unix::fs::PermissionsExt;
+
     use std::os::unix::net::UnixListener;
 
     fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Result<Request, String>>> {
@@ -1277,8 +1277,7 @@ mod tests {
     // Fake vibe-vm binaries: shell scripts that print what a real one would.
     fn script(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("vibe-vm");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&path, format!("#!/bin/sh\n{body}\n"));
         path
     }
 

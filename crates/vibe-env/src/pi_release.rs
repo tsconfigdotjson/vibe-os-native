@@ -381,8 +381,7 @@ pub(crate) mod tests {
         let staging = root.join(format!("staging-{version}/pi"));
         fs::create_dir_all(staging.join("theme")).unwrap();
         fs::create_dir_all(&release).unwrap();
-        fs::write(staging.join("pi"), binary).unwrap();
-        fs::set_permissions(staging.join("pi"), fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(staging.join("pi"), binary);
         fs::write(staging.join("theme/dark.json"), "{}").unwrap();
         fs::write(staging.join("package.json"), "{}").unwrap();
         let name = format!("pi-{platform}.tar.gz");
@@ -401,12 +400,7 @@ pub(crate) mod tests {
         let target = format!("fd-v{FD_VERSION}-aarch64-unknown-linux-gnu");
         let staging = root.join("staging-fd");
         fs::create_dir_all(staging.join(&target)).unwrap();
-        fs::write(staging.join(&target).join("fd"), "#!/bin/sh\n").unwrap();
-        fs::set_permissions(
-            staging.join(&target).join("fd"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        vibe_testkit::write_executable(staging.join(&target).join("fd"), "#!/bin/sh\n");
         fs::create_dir_all(root.join("fd")).unwrap();
         let tarball = root.join("fd").join(format!("{target}.tar.gz"));
         let ok = Command::new("tar")

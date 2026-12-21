@@ -3,7 +3,6 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -218,16 +217,10 @@ pub fn stand_in(bin: &Path) -> PathBuf {
     claude
 }
 
-/// Writes an executable script beside `path` and renames it into place, so
-/// no test thread can fork while it's open for writing, which makes running
-/// it fail with "text file busy" on Linux.
+/// Writes an executable script at `path`, one that can be run straight
+/// away: see [`vibe_testkit::write_executable`].
 pub fn write_script(path: &Path, body: &str) {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".new");
-    let tmp = PathBuf::from(tmp);
-    fs::write(&tmp, body).unwrap();
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::rename(&tmp, path).unwrap();
+    vibe_testkit::write_executable(path, body);
 }
 
 /// A stand-in for `gh`: `auth status` says it's logged in as `me`, and
@@ -303,9 +296,8 @@ pub fn publish_pi(root: &Path, version: &str, platform: &str) {
     fs::create_dir_all(staging.join("pi/theme")).unwrap();
     fs::create_dir_all(&release).unwrap();
     let binary = staging.join("pi/pi");
-    fs::write(&binary, format!("#!/bin/sh\necho {version}\n")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&binary, format!("#!/bin/sh\necho {version}\n"));
+
     fs::write(staging.join("pi/theme/dark.json"), "{}").unwrap();
     let name = format!("pi-{platform}.tar.gz");
     let tarball = release.join(&name);
@@ -328,12 +320,7 @@ pub fn publish_pi(root: &Path, version: &str, platform: &str) {
     );
     let staging = root.join("staging-fd");
     fs::create_dir_all(staging.join(&target)).unwrap();
-    fs::write(staging.join(&target).join("fd"), "#!/bin/sh\n").unwrap();
-    fs::set_permissions(
-        staging.join(&target).join("fd"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    vibe_testkit::write_executable(staging.join(&target).join("fd"), "#!/bin/sh\n");
     fs::create_dir_all(root.join("fd")).unwrap();
     let tarball = root.join("fd").join(format!("{target}.tar.gz"));
     let ok = std::process::Command::new("tar")
@@ -365,7 +352,6 @@ impl FakeTailscale {
     pub const NAME: &'static str = "vps.tailnet-example.ts.net";
 
     pub fn new(dir: &Path) -> FakeTailscale {
-        use std::os::unix::fs::PermissionsExt;
         fs::create_dir_all(dir).unwrap();
         let program = dir.join("tailscale");
         let script = format!(
@@ -387,8 +373,7 @@ esac
 "#,
             dir.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&program, script);
         let fake = FakeTailscale {
             dir: dir.to_owned(),
             program,

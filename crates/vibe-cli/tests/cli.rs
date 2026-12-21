@@ -300,8 +300,7 @@ const TOKEN: &str = "sk-ant-oat01-a-test-token-from-a-stand-in-for-claude-012345
 /// `vibe setup-token` with a stand-in for `claude` that prints `body`.
 fn setup_token(dir: &Path, body: &str) -> (Output, PathBuf) {
     let claude = dir.join("claude");
-    fs::write(&claude, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&claude, format!("#!/bin/sh\n{body}\n"));
     let token = dir.join("token");
     let out = Command::new(VIBE)
         .arg("setup-token")
@@ -321,8 +320,7 @@ fn setup_token_asks_for_no_sign_in_it_cant_keep() {
     let asked = tmp.path().join("asked");
     let claude = tmp.path().join("claude");
     let body = format!("#!/bin/sh\ntouch {}\necho {TOKEN}\n", asked.display());
-    fs::write(&claude, body).unwrap();
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&claude, body);
     let out = Command::new(VIBE)
         .arg("setup-token")
         .env("VIBE_CLAUDE", &claude)
@@ -410,8 +408,7 @@ fn setup_token_asks_for_a_paste_on_a_terminal_when_it_saw_none() {
     use std::os::fd::{FromRawFd, OwnedFd};
     let tmp = tempfile::tempdir().unwrap();
     let claude = tmp.path().join("claude");
-    fs::write(&claude, "#!/bin/sh\necho 'Opened your browser.'\n").unwrap();
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&claude, "#!/bin/sh\necho 'Opened your browser.'\n");
     let token = tmp.path().join("token");
     // A terminal for vibe's stdin, stdout and stderr, as a person's is.
     // SAFETY: each call is checked; the descriptors are owned at once.

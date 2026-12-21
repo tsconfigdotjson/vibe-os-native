@@ -12,7 +12,6 @@
 //! `cargo build --workspace` first, for `vibe-shim`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,8 +70,7 @@ impl VmHarness {
         // is at; the managed layer is there, but not what runs.
         let tools = root.join("web.git");
         fs::create_dir_all(&tools).unwrap();
-        fs::write(tools.join("claude"), STAND_IN).unwrap();
-        fs::set_permissions(tools.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(tools.join("claude"), STAND_IN);
         images
             .add_managed("0.0.1", &tools.join("claude"), "stand-in")
             .unwrap();

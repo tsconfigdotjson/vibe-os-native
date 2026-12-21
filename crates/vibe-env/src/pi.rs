@@ -1178,16 +1178,13 @@ mod tests {
     fn the_wrapper_keeps_a_claude_token_from_pi() {
         let tmp = tempfile::tempdir().unwrap();
         let shows = tmp.path().join("shows");
-        fs::write(&shows, "#!/bin/sh\nprintf 'args:%s\\n' \"$@\"\nenv\n").unwrap();
-        fs::set_permissions(&shows, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&shows, "#!/bin/sh\nprintf 'args:%s\\n' \"$@\"\nenv\n");
         let wrapper = tmp.path().join("pi");
         assert!(WRAPPER.contains("/opt/vibeos/pi/pi"));
-        fs::write(
+        vibe_testkit::write_executable(
             &wrapper,
             WRAPPER.replace("/opt/vibeos/pi/pi", &shows.to_string_lossy()),
-        )
-        .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let out = std::process::Command::new(&wrapper)
             .args(["--a b", "c"])
             .env(TOKEN_ENV, "sk-ant-secret")

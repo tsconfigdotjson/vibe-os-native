@@ -1280,6 +1280,7 @@ dependencies = [
  "vibe-mcp",
  "vibe-relay",
  "vibe-services",
+ "vibe-testkit",
  "vibed",
 ]
 
@@ -1309,6 +1310,7 @@ dependencies = [
  "vibe-guest",
  "vibe-relay",
  "vibe-status",
+ "vibe-testkit",
  "vt100",
 ]
 
@@ -1372,6 +1374,7 @@ dependencies = [
  "tokio",
  "vibe-core",
  "vibe-relay",
+ "vibe-testkit",
 ]
 
 [[package]]
@@ -1385,6 +1388,7 @@ dependencies = [
  "vibe-core",
  "vibe-env",
  "vibe-guest",
+ "vibe-testkit",
  "vt100",
 ]
 
@@ -1410,6 +1414,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vibe-testkit"
+version = "0.1.16"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "vibed"
 version = "0.1.16"
 dependencies = [
@@ -1426,6 +1437,7 @@ dependencies = [
  "vibe-relay",
  "vibe-services",
  "vibe-status",
+ "vibe-testkit",
 ]
 
 [[package]]
