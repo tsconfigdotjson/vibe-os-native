@@ -1269,7 +1269,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vibe-cli"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "serde_json",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-core"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "rusqlite",
@@ -1299,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-env"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "serde",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-guest"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "serde",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-mcp"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "bytes",
  "http",
@@ -1348,7 +1348,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-relay"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "serde_json",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-services"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "bytes",
  "http",
@@ -1379,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-shim"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "serde_json",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-status"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "agent-tail",
  "libc",
@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-testguest"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "serde_json",
@@ -1415,14 +1415,14 @@ dependencies = [
 
 [[package]]
 name = "vibe-testkit"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "vibed"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "libc",
  "rusqlite",
