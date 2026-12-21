@@ -195,6 +195,10 @@ pub struct OwnAgent {
     /// Whether it says it's signed in. Only asked, never read: its login is
     /// its own.
     pub signed_in: bool,
+    /// Why it has no auto mode on this machine, as it says itself. Only
+    /// Antigravity's, whose auto mode takes a sandbox the machine may refuse:
+    /// it then asks before each command, saying so nowhere VibeOS can see.
+    pub no_auto_mode: Option<String>,
 }
 
 /// The line of the doctor's report for an agent of the owner's own
@@ -211,6 +215,38 @@ fn own_agent_check(id: CheckId, kind: AgentKind, found: &Result<OwnAgent, String
     };
     let (program, title) = (kind.program(), kind.title());
     match found {
+        Ok(OwnAgent {
+            path,
+            version,
+            signed_in: true,
+            no_auto_mode: Some(why),
+        }) => {
+            let fix = why
+                .contains("AppArmor")
+                .then(|| vibe_env::antigravity::apparmor_fix(path))
+                .flatten();
+            // What it adds in brackets is a fix of its own, which turns the
+            // protection off for every program: not beside one that doesn't.
+            let why = match &fix {
+                Some(_) => why.split(" (").next().unwrap_or(why),
+                None => why,
+            };
+            optional(
+                format!(
+                    "{title} {version} is at {}, and signed in, but has no auto mode on this \
+                     machine, so its agents ask before running commands: {}",
+                    path.display(),
+                    sentence(why)
+                ),
+                match fix {
+                    Some(fix) => format!(
+                        "To allow {program} its sandbox, and nothing else, run `{fix}`. Then \
+                         restart its agents."
+                    ),
+                    None => "Once that's put right, restart its agents.".to_owned(),
+                },
+            )
+        }
         Ok(a) if a.signed_in => pass(
             id,
             format!(
@@ -265,7 +301,16 @@ pub struct Machine {
     /// `sudo -n` was tried for lingering. A refused try is in the server's
     /// logs, and can mail its admin, so once a run is enough.
     sudo_tried: AtomicBool,
+    /// Where the kernel's settings are: `/proc/sys/kernel`.
+    kernel: PathBuf,
+    /// The `agy` last found to have auto mode, when it was last changed, and
+    /// when it was asked.
+    auto_mode: Mutex<Option<(PathBuf, Option<SystemTime>, Instant)>>,
 }
+
+/// How long an `agy` found to have auto mode isn't asked again: it leaves a
+/// small file of its own each time.
+const AUTO_MODE_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Machine {
     pub fn new(home: impl Into<PathBuf>) -> Machine {
@@ -280,7 +325,15 @@ impl Machine {
             path: Mutex::new(None),
             linger_for: OnceLock::new(),
             sudo_tried: AtomicBool::new(false),
+            kernel: PathBuf::from("/proc/sys/kernel"),
+            auto_mode: Mutex::new(None),
         }
+    }
+
+    /// Reads the kernel's settings here, rather than in `/proc/sys/kernel`.
+    pub fn with_kernel(mut self, dir: impl Into<PathBuf>) -> Machine {
+        self.kernel = dir.into();
+        self
     }
 
     /// Looks for `user`'s lingering in `dir`, rather than as this machine's own
@@ -401,6 +454,47 @@ impl Machine {
             AgentKind::Antigravity => vibe_env::AntigravityHome::user(&self.home).login_env(),
             _ => None,
         }
+    }
+
+    /// Whether the kernel keeps sandboxes from some programs or all, by
+    /// Ubuntu's AppArmor or Debian's switch. Never so on a Mac.
+    fn restricts_sandboxes(&self) -> bool {
+        let is = |name: &str, value: &str| {
+            std::fs::read_to_string(self.kernel.join(name)).is_ok_and(|v| v.trim() == value)
+        };
+        is("apparmor_restrict_unprivileged_userns", "1") || is("unprivileged_userns_clone", "0")
+    }
+
+    /// Why the signed-in `agy` at `path` has no auto mode here. It's asked only
+    /// where a sandbox may be refused, and what it doesn't answer isn't held
+    /// against it.
+    fn no_auto_mode(&self, path: &Path) -> Option<String> {
+        if !self.restricts_sandboxes() {
+            return None;
+        }
+        let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        let mut had = lock(&self.auto_mode);
+        if had.as_ref().is_some_and(|(p, seen, at)| {
+            p == path && *seen == changed && at.elapsed() < AUTO_MODE_KEPT
+        }) {
+            return None;
+        }
+        let mut argv = vec![path.to_string_lossy().into_owned()];
+        argv.extend(
+            vibe_env::antigravity::AUTO_MODE_ARGS
+                .iter()
+                .map(|a| (*a).to_owned()),
+        );
+        let mut env = vec![
+            ("HOME".to_owned(), self.home.to_string_lossy().into_owned()),
+            ("PATH".to_owned(), self.path()),
+            ("NO_COLOR".to_owned(), "1".to_owned()),
+        ];
+        env.extend(self.login_env(AgentKind::Antigravity));
+        let said = run_listing(&argv, &env, &self.home, COMMAND_TIMEOUT).ok()?;
+        let why = vibe_env::antigravity::no_auto_mode(&said.stderr);
+        *had = (why.is_none() && said.ok).then(|| (path.to_owned(), changed, Instant::now()));
+        why
     }
 
     /// The git agents run, unless it's only macOS's stand-in for it.
@@ -530,10 +624,14 @@ impl HostChecks for Machine {
         let signed_in = self
             .run_with(&[&[at.as_ref()], status].concat(), self.login_env(kind))
             .is_ok_and(|(ok, _)| ok);
+        let no_auto_mode = (kind == AgentKind::Antigravity && signed_in)
+            .then(|| self.no_auto_mode(&path))
+            .flatten();
         Ok(OwnAgent {
             path,
             version,
             signed_in,
+            no_auto_mode,
         })
     }
 
@@ -1492,6 +1590,68 @@ mod tests {
         assert_eq!(models[0].id, "gemini-4-neon-high");
     }
 
+    /// Where Ubuntu's AppArmor keeps `agy` from its sandbox, it quietly asks
+    /// before each command instead: the doctor says so and how to allow it,
+    /// asks only where that can be, and not again once it has auto mode.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_antigravity_with_no_auto_mode_is_said_with_the_fix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (bin, kernel) = (tmp.path().join("bin"), tmp.path().join("kernel"));
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&kernel).unwrap();
+        // As 1.6.1 says it, until it's allowed.
+        script(
+            &bin,
+            "agy",
+            "[ \"$1\" = --version ] && { echo 1.6.1; exit; }\n\
+             [ \"$1\" = login ] && exit 0\n\
+             [ \"$*\" = '--mode auto -p /model' ] || exit 1\n\
+             echo asked >> \"$HOME/asked\"\n\
+             [ -e \"$HOME/allowed\" ] || echo 'warning: --mode auto is not available: AppArmor \
+             restricts unprivileged user namespaces (fix: add a profile); continuing in the \
+             default mode.' >&2\n\
+             printf 'gemini-4-neon-high\\tGemini Neon (High)\\n'",
+        );
+        let machine = Machine::new(tmp.path())
+            .with_path(format!("{}:/usr/bin:/bin", bin.display()))
+            .with_kernel(&kernel);
+        let asked = || {
+            std::fs::read_to_string(tmp.path().join("asked"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let check = || {
+            let kind = AgentKind::Antigravity;
+            own_agent_check(CheckId::Antigravity, kind, &machine.own_agent(kind))
+        };
+        assert_eq!(check().state, CheckState::Pass);
+        assert_eq!(asked(), 0, "nothing restricts it here");
+
+        let restricted = kernel.join("apparmor_restrict_unprivileged_userns");
+        std::fs::write(restricted, "1\n").unwrap();
+        let blocked = check();
+        assert_eq!(blocked.state, CheckState::Optional);
+        assert!(
+            blocked.detail.ends_with(
+                "so its agents ask before running commands: AppArmor restricts unprivileged \
+                 user namespaces."
+            ),
+            "{}",
+            blocked.detail
+        );
+        let hint = blocked.hint.unwrap();
+        let profile = format!("profile agy {}/agy flags=(unconfined)", bin.display());
+        assert!(hint.contains(&profile), "{hint}");
+
+        // Allowed, it's seen at once, and then not asked each time.
+        std::fs::write(tmp.path().join("allowed"), "").unwrap();
+        assert_eq!(check().state, CheckState::Pass);
+        assert_eq!(check().state, CheckState::Pass);
+        assert_eq!(asked(), 2);
+    }
+
     /// Codex's catalog is a megabyte on a line and growing: all of a longer
     /// one is read, apart from what's said beside it, and one that never ends
     /// is stopped.
@@ -1650,6 +1810,7 @@ mod tests {
                 path: "/usr/local/bin/codex".into(),
                 version: "0.179.0".into(),
                 signed_in,
+                no_auto_mode: None,
             })
         };
         let signed_out = check(found(false));

@@ -54,6 +54,39 @@ const FILE_LOGIN_ENV: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
 /// What lists its models: a line each, its id, a tab, then its name.
 pub const MODELS_ARGS: &[&str] = &["models"];
 
+/// What has it say whether it has auto mode here: it warns on stderr if not.
+/// `/model` is answered by the CLI itself, so no model is asked anything and no
+/// conversation is kept (1.6.1). Only for one that's signed in: signed out, it
+/// waits for a login.
+pub const AUTO_MODE_ARGS: &[&str] = &["--mode", "auto", "-p", "/model"];
+
+/// Why there's no auto mode, from what [`AUTO_MODE_ARGS`] had it print on
+/// stderr, in its own words. `None` where it said nothing of it.
+pub fn no_auto_mode(stderr: &str) -> Option<String> {
+    let why = stderr
+        .lines()
+        .find_map(|l| l.split_once("--mode auto is not available: "))?
+        .1;
+    let why = why.split("; continuing in ").next().unwrap_or(why);
+    let why = vibe_core::model::clean_alert(why.trim().trim_end_matches('.'));
+    (!why.is_empty()).then_some(why)
+}
+
+/// The command that lets the `agy` at `path`, and nothing else, make the user
+/// namespaces its sandbox takes, where AppArmor keeps them from programs with
+/// no profile, as Ubuntu's does by default. `None` for a path that would mean
+/// something else to the shell or to AppArmor.
+pub fn apparmor_fix(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+-".contains(c);
+    (path.starts_with('/') && path.chars().all(plain)).then(|| {
+        format!(
+            "printf 'abi <abi/4.0>,\\nprofile agy {path} flags=(unconfined) {{\\n  userns,\\n}}\\n' \
+             | sudo tee /etc/apparmor.d/agy && sudo apparmor_parser -r /etc/apparmor.d/agy"
+        )
+    })
+}
+
 /// The models in what [`MODELS_ARGS`] printed, in Antigravity's order: every
 /// line that is an id, a tab and a name, where the id is safe to give back
 /// as one argument. What it says while it fetches has no tab.
@@ -268,6 +301,29 @@ mod tests {
     use super::*;
 
     const ID: &str = "98123912-21e4-4b33-88de-8b8164d74ade";
+
+    #[test]
+    fn no_auto_mode_is_read_from_its_warning() {
+        let said = "Fetching...\nwarning: --mode auto is not available: AppArmor restricts \
+                    unprivileged user namespaces (x = 1; fix: y); continuing in the default mode.\n";
+        assert_eq!(
+            no_auto_mode(said).unwrap(),
+            "AppArmor restricts unprivileged user namespaces (x = 1; fix: y)"
+        );
+        assert_eq!(no_auto_mode("Fetching available models...\n"), None);
+    }
+
+    #[test]
+    fn the_apparmor_fix_names_one_plain_path_or_isnt_given() {
+        let fix = apparmor_fix(Path::new("/home/o/.local/bin/agy")).unwrap();
+        assert_eq!(
+            fix,
+            r"printf 'abi <abi/4.0>,\nprofile agy /home/o/.local/bin/agy flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/agy && sudo apparmor_parser -r /etc/apparmor.d/agy"
+        );
+        for odd in ["/home/o'; rm x/agy", "/home/a b/agy", "/home/*/agy", "agy"] {
+            assert_eq!(apparmor_fix(Path::new(odd)), None, "{odd}");
+        }
+    }
 
     #[test]
     fn its_list_of_models_is_read_by_the_tab() {
