@@ -86,10 +86,13 @@ fn env_file(layout: &Layout, kind: AgentKind, lines: &str) {
 }
 
 async fn world(kind: AgentKind, program: PathBuf, mode: Mode) -> World {
-    // The top of each one's own scale, and Antigravity's `none` in auto mode.
-    let reasoning = match (kind, mode) {
-        (AgentKind::Antigravity, Mode::Auto) => Reasoning::None,
-        _ => Reasoning::Max,
+    // The top of its own scale. Antigravity's level is in its model's name, and
+    // with any other said beside it, it runs its default instead: so one of its
+    // own list is chosen here, as from the picker, and none in the other mode.
+    let (reasoning, model) = match (kind, mode) {
+        (AgentKind::Antigravity, Mode::Auto) => (None, Some("gemini-4-neon-low".to_owned())),
+        (AgentKind::Antigravity, _) => (None, None),
+        _ => (Some(Reasoning::Max), None),
     };
     let golden = Golden::new();
     let layout = Layout::new(&golden.home, "macos");
@@ -153,7 +156,8 @@ async fn world(kind: AgentKind, program: PathBuf, mode: Mode) -> World {
         name: "own".into(),
         agent: Some(kind),
         mode: Some(mode),
-        reasoning: Some(reasoning),
+        reasoning,
+        agent_model: model,
         ..Default::default()
     })
     .unwrap();
@@ -456,7 +460,20 @@ async fn a_real_antigravity_answers_in_auto_mode() {
         eprintln!("a_real_antigravity_answers_…: skipped: no `agy`");
         return;
     };
-    answers_in_auto_mode(&world(AgentKind::Antigravity, agy, Mode::Auto).await).await;
+    let w = world(AgentKind::Antigravity, agy, Mode::Auto).await;
+    answers_in_auto_mode(&w).await;
+    // The model chosen is the one that ran, at its own level: `agy` goes to
+    // its default, saying so only on its screen, when it doesn't like what it's
+    // given.
+    let requests = w.mock.requests.lock().unwrap();
+    let ran = |(path, body): &(String, String)| {
+        path.contains("/gemini-4-neon:") && body.contains(r#""thinkingLevel":"LOW""#)
+    };
+    let paths: Vec<_> = requests.iter().map(|(path, _)| path).collect();
+    assert!(
+        requests.iter().any(ran),
+        "gemini-4-neon-low didn't run: {paths:?}"
+    );
 }
 
 /// What `agents.models` reads is what the real programs print, run as vibed

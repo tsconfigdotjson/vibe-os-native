@@ -271,7 +271,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "vibe_list_projects",
             "List projects",
-            "Lists the projects (git repositories) on every connected host, each with its host and its profiles: the presets an agent starts from, with their environment (linux or macos), model, reasoning, mode and memory.",
+            "Lists the projects (git repositories) on every connected host, each with its host and its profiles: the presets an agent starts from, with their environment (linux or macos), model, reasoning, mode and memory. Antigravity's reasoning level is part of its model's name, so `reasoning` means nothing there.",
             json!({"type": "object", "properties": {"host": {"type": "string", "description": "Only this host's"}}}),
         ),
         tool(
@@ -679,7 +679,16 @@ impl<D: Daemon> Server<D> {
                         human(r.memory)
                     ),
                     // The model is the agent's own to name, or its default.
-                    kind @ (AgentKind::Codex | AgentKind::Antigravity) => format!(
+                    // Antigravity's names its reasoning level too.
+                    AgentKind::Antigravity => format!(
+                        "  {}: antigravity, {}, {}, {} mode, {}",
+                        r.name,
+                        r.environment,
+                        r.agent_model.as_deref().unwrap_or("its default model"),
+                        r.mode,
+                        human(r.memory)
+                    ),
+                    kind @ AgentKind::Codex => format!(
                         "  {}: {kind}, {}, {}, {} reasoning, {} mode, {}",
                         r.name,
                         r.environment,

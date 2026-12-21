@@ -588,10 +588,10 @@ public func profileSummary(_ profile: Profile) -> String {
     }
     if profile.kind != .claude {
         // Codex or Antigravity: the model is its own, the rest as Claude's.
-        var parts = [
-            profile.kind.title, profile.environment.title, profile.agentModel ?? "Default model",
-            profile.reasoning.title, profile.mode.title, formatBytes(profile.memory),
-        ]
+        // Antigravity's level is in its model's name.
+        var parts = [profile.kind.title, profile.environment.title, profile.agentModel ?? "Default model"]
+        if !profile.kind.reasoningLevels.isEmpty { parts.append(profile.reasoning.title) }
+        parts += [profile.mode.title, formatBytes(profile.memory)]
         if !profile.sharedServicesOn { parts.append("No shared services") }
         return parts.joined(separator: " · ")
     }

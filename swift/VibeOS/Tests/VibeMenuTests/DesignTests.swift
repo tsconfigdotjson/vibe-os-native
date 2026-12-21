@@ -898,11 +898,12 @@ typealias StepStatus = SetupProgress.Step.Status
         codex.mode = .auto
         #expect(profileSummary(codex) == "Codex · macOS · Default model · Extra High · Auto · 4G")
         codex.agent = .antigravity
-        codex.agentModel = "gemini-4-neon"
-        #expect(profileSummary(codex) == "Antigravity · macOS · gemini-4-neon · Extra High · Auto · 4G")
+        codex.agentModel = "gemini-4-neon-low"
+        #expect(profileSummary(codex) == "Antigravity · macOS · gemini-4-neon-low · Auto · 4G")
         #expect(AgentKind.allCases.filter(\.runsInVMs) == [.claude, .pi])
-        // Each agent's own levels: only Antigravity has none.
-        #expect(AgentKind.antigravity.reasoningLevels.first == ReasoningLevel.none)
+        // Each agent's own levels. Antigravity's are in its models' names, so
+        // there's nothing to pick.
+        #expect(AgentKind.antigravity.reasoningLevels.isEmpty)
         #expect(AgentKind.codex.reasoningLevels == [.low, .medium, .high, .xhigh, .max])
         #expect(AgentKind.claude.reasoningLevels == AgentKind.pi.reasoningLevels)
         #expect(AgentKind.allCases.filter(\.hasModes) == [.claude, .codex, .antigravity])

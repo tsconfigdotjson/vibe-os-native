@@ -397,10 +397,11 @@ public enum AgentKind: String, Codable, CaseIterable, Hashable, Sendable {
     /// Whether its model is its own to name, in `agentModel`: every one but
     /// Claude, whose three are VibeOS's to list.
     public var namesItsModel: Bool { self != .claude }
-    /// The reasoning levels it has, lowest first: what a picker offers. Only
-    /// Antigravity can be told to do none. vibed refuses any other.
+    /// The reasoning levels it has, lowest first: what a picker offers. vibed
+    /// refuses any other. Antigravity has none to set, as its models are named
+    /// by their level: `gemini-4-neon-low`.
     public var reasoningLevels: [ReasoningLevel] {
-        self == .antigravity ? ReasoningLevel.allCases : ReasoningLevel.allCases.filter { $0 != .none }
+        self == .antigravity ? [] : ReasoningLevel.allCases.filter { $0 != .none }
     }
     /// Whether it has permission modes. Pi has none: it never asks.
     public var hasModes: Bool { self != .pi }
@@ -442,9 +443,9 @@ public enum ClaudeModel: String, Codable, CaseIterable, Hashable, Sendable {
     case opus, sonnet, fable
 }
 
-/// Claude's `--effort`, Pi's `--thinking`, Codex's `model_reasoning_effort`
-/// and Antigravity's `--effort` (index: Reasoning). Not every agent has every
-/// level: `AgentKind.reasoningLevels`.
+/// Claude's `--effort`, Pi's `--thinking` and Codex's `model_reasoning_effort`
+/// (index: Reasoning). Not every agent has every level:
+/// `AgentKind.reasoningLevels`. `none` was Antigravity's, and may be saved.
 public enum ReasoningLevel: String, Codable, CaseIterable, Hashable, Sendable {
     case none, low, medium, high, xhigh, max
 }

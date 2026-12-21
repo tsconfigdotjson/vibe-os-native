@@ -322,6 +322,57 @@ async fn profile_rules() {
     assert_eq!(ok(&list)["profiles"].as_array().unwrap().len(), 3);
 }
 
+/// Antigravity's level is in its model's name, and with another beside it `agy`
+/// runs its default model instead: a level is refused for it, not taken and unused, and one
+/// left from another agent doesn't stay.
+#[tokio::test]
+async fn an_antigravity_profile_has_no_reasoning_level_to_set() {
+    let golden = Golden::new();
+    let server = serve(
+        golden.core(),
+        tempfile::tempdir().unwrap(),
+        MAX_MESSAGE_BYTES,
+    );
+    let mut c = Conn::open(&server.path).await;
+    c.call("projects.add", json!({"path": golden.home.join("src/app")}))
+        .await;
+    let made = c
+        .call(
+            "profiles.create",
+            json!({"project": "app", "name": "own", "agent": "codex", "reasoning": "max"}),
+        )
+        .await;
+    assert_eq!(ok(&made)["reasoning"], "max");
+    let set = |settings: Value| {
+        let mut p = json!({"project": "app", "profile": "own"});
+        p.as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        p
+    };
+    let to_agy = json!({"agent": "antigravity", "agent_model": "gemini-4-neon-low"});
+    let agy = c.call("profiles.update", set(to_agy)).await;
+    assert_eq!(ok(&agy)["agent_model"], "gemini-4-neon-low");
+    assert_eq!(ok(&agy)["reasoning"], "high", "Codex's max didn't stay");
+    let asked = c
+        .call("profiles.update", set(json!({"reasoning": "low"})))
+        .await;
+    assert_eq!(code(&asked), -32602);
+    let why = asked["error"]["message"].as_str().unwrap();
+    assert!(why.contains("part of its model's name"), "{why}");
+    let new = json!({"project": "app", "name": "x", "agent": "antigravity", "reasoning": "low"});
+    assert_eq!(code(&c.call("profiles.create", new).await), -32602);
+    // Anything else about it can still be changed, and another agent's level
+    // set as the agent is.
+    let mode = c
+        .call("profiles.update", set(json!({"mode": "bypass"})))
+        .await;
+    assert_eq!(ok(&mode)["mode"], "bypass");
+    let back = json!({"agent": "codex", "reasoning": "xhigh"});
+    let codex = c.call("profiles.update", set(back)).await;
+    assert_eq!(ok(&codex)["reasoning"], "xhigh");
+}
+
 #[tokio::test]
 async fn every_per_host_method_refuses_an_unknown_host() {
     let golden = Golden::new();
