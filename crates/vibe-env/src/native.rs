@@ -219,9 +219,11 @@ pub fn agent_command_in(
                 clean_env: true,
             });
         }
-        AgentHome::Antigravity(_) => {
+        AgentHome::Antigravity(home) => {
             let mut env = pi::allowed_env(inherited);
             env.extend(own);
+            // Before the owner's own settings, which can say otherwise.
+            env.extend(home.login_env());
             command.extend(
                 crate::antigravity::service_args(&launch.env, &h.agent_dir).map_err(|e| {
                     EnvError::new(format!("can't write Antigravity's shared services: {e}"))
