@@ -436,7 +436,8 @@ s_cross() {
     rustup target add "$target"
     var=$(printf '%s' "$target" | tr - _)
     # The bundled SQLite is C too: skip it and use the bindings alone.
-    env "CC_$var=$WORK/cross-cc" "AR_$var=$WORK/cross-cc" LIBSQLITE3_SYS_USE_PKG_CONFIG=1 \
+    # No wrapper: sccache won't run a compiler it doesn't recognise.
+    env RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER= "CC_$var=$WORK/cross-cc" "AR_$var=$WORK/cross-cc" LIBSQLITE3_SYS_USE_PKG_CONFIG=1 \
       cargo check --workspace --all-targets --locked --target "$target"
   done
 }
