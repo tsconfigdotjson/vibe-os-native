@@ -1196,7 +1196,7 @@ s_menu_live() {
 terminal_tabs() {
   osascript \
     -e 'with timeout of 10 seconds' -e 'tell application "Terminal"' -e 'set n to 0' \
-    -e 'repeat with w in windows' -e 'set n to n + (count of tabs of w)' -e 'end repeat' \
+    -e 'repeat with w in windows' -e 'try' -e 'set n to n + (count of tabs of w)' -e 'end try' -e 'end repeat' \
     -e 'return n' -e 'end tell' -e 'end timeout'
 }
 
