@@ -169,14 +169,21 @@ impl Broker {
         self.conns.lock().unwrap().push(conn.try_clone().unwrap());
         let mut reader = BufReader::new(conn.try_clone().unwrap());
         let mut hello = String::new();
-        reader.read_line(&mut hello).unwrap();
-        self.hellos
-            .lock()
-            .unwrap()
-            .push(Hello::parse(hello.trim_end().as_bytes()).unwrap());
-        (&conn)
+        // Hung up on before its hello was read, as `hang_up_everyone` may a
+        // link the shim was only just making: that link is over, and no more.
+        // (Taken for a bad hello, it panicked with `hellos` held, and every
+        // link after it then found that poisoned and went unanswered.)
+        if !matches!(reader.read_line(&mut hello), Ok(n) if n > 0) {
+            return;
+        }
+        let hello = Hello::parse(hello.trim_end().as_bytes()).unwrap();
+        self.hellos.lock().unwrap().push(hello);
+        if (&conn)
             .write_all(local::answer(&Ok(())).as_bytes())
-            .unwrap();
+            .is_err()
+        {
+            return;
+        }
         self.answered
             .lock()
             .unwrap()

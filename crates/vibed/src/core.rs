@@ -1813,12 +1813,7 @@ mod tests {
         for d in [&bin, &other] {
             std::fs::create_dir(d).unwrap();
         }
-        std::fs::write(other.join("vibe-shim"), "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(
-            other.join("vibe-shim"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        vibe_testkit::write_executable(other.join("vibe-shim"), "#!/bin/sh\n");
         let path = std::env::join_paths([&other]).unwrap();
         let vibed = bin.join("vibed");
         // Nothing beside vibed: the one on PATH.

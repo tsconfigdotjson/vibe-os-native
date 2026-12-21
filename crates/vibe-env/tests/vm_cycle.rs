@@ -1594,7 +1594,7 @@ fn guest_claude_question_survives_sleep() {
     // A directory of its own, shared read-only at /opt/claude.
     let bin_dir = root.path().join("claude-bin");
     fs::create_dir_all(&bin_dir).unwrap();
-    fs::copy(absolute(PathBuf::from(bin)), bin_dir.join("claude")).unwrap();
+    vibe_testkit::copy_executable(absolute(PathBuf::from(bin)), bin_dir.join("claude"));
     let vm = TestVm::create_as(
         &g,
         root.path(),

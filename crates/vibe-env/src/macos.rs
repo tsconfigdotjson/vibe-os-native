@@ -1037,7 +1037,7 @@ mod tests {
     /// after some noise of the kind a profile makes.
     fn fake_shell(dir: &Path, path: &str, exit: i32) -> PathBuf {
         let shell = dir.join("shell");
-        fs::write(
+        vibe_testkit::write_executable(
             &shell,
             format!(
                 "#!/bin/sh\n\
@@ -1047,9 +1047,7 @@ mod tests {
                  PATH='{path}' /bin/sh -c \"$4\" || exit 8\n\
                  exit {exit}\n"
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         shell
     }
 
@@ -1090,8 +1088,7 @@ mod tests {
         // Claude Code's old local install is looked in last.
         let legacy = home.path().join(".claude/local");
         fs::create_dir_all(&legacy).unwrap();
-        fs::write(legacy.join("claude"), "#!/bin/sh\n").unwrap();
-        fs::set_permissions(legacy.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(legacy.join("claude"), "#!/bin/sh\n");
         let m = Macos::new(home.path()).with_path("/nonexistent");
         assert_eq!(m.claude().unwrap(), legacy.join("claude"));
         // One given is used as it is.

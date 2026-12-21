@@ -56,12 +56,7 @@ while read -r line; do echo "> $line"; done
 "#;
 
 fn install(path: &Path, body: &str) {
-    // Written beside its place and renamed in, so no test thread forks
-    // while it's open for writing ("text file busy").
-    let tmp = path.with_extension("new");
-    fs::write(&tmp, body).unwrap();
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::rename(&tmp, path).unwrap();
+    vibe_testkit::write_executable(path, body);
 }
 
 fn systemctl(args: &[&str]) -> String {
@@ -495,7 +490,7 @@ impl<'a> Agent<'a> {
             &shim::control_hello("test"),
             Duration::from_secs(10),
         )
-        .unwrap()
+        .unwrap_or_else(|e| panic!("can't reach {}'s shim: {e:?}", self.handle.agent_ref))
     }
 
     fn screen(&self) -> String {

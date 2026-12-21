@@ -777,6 +777,21 @@ impl crate::toolbox::ToolboxHost for TestToolbox {
                 std::io::Error::last_os_error()
             )));
         }
+        // And again for a while, until the group has gone. A shell hung up
+        // on as it starts can take the signal and carry on: macOS's `sh`
+        // did, about once in thirty closes made straight after an open, and
+        // sat at its prompt until the close gave up on it. The real toolbox
+        // has no such shell to end, as it shuts its VM down; one that
+        // ignores a hangup ignores these too.
+        std::thread::spawn(move || {
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(50));
+                // SAFETY: as above.
+                if unsafe { libc::kill(-group, libc::SIGHUP) } == -1 {
+                    break;
+                }
+            }
+        });
         Ok(())
     }
 

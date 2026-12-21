@@ -25,12 +25,7 @@ impl TestHarness {
             .unwrap();
         let bin = dir.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
-        // Written beside its place and renamed in, so no test thread forks
-        // while it's open for writing ("text file busy" on Linux).
-        let tmp = bin.join("claude.new");
-        fs::write(&tmp, STAND_IN).unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&tmp, bin.join("claude")).unwrap();
+        vibe_testkit::write_executable(bin.join("claude"), STAND_IN);
         fs::create_dir_all(dir.path().join("scratch")).unwrap();
         fs::set_permissions(
             dir.path().join("scratch"),

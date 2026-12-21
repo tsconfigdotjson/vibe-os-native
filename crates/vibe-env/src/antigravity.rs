@@ -4,7 +4,9 @@
 //! Antigravity CLI is Google's `agy`. It keeps its conversations under
 //! `~/.gemini/antigravity-cli`, its settings beside them, and its login in
 //! the system keyring. An agent uses the owner's own, signed in to with
-//! `agy login`, which VibeOS neither makes nor reads.
+//! `agy login`, which VibeOS neither makes nor reads. Signed in to over SSH,
+//! the login is a file instead, which `agy` has to be told to look for
+//! ([`AntigravityHome::login_env`]).
 //!
 //! **Nothing of the owner's is written.** What VibeOS has to tell it lasts one
 //! process: `--settings` trusts the worktree for this session and is never
@@ -42,6 +44,12 @@ pub const INSTALL_HINT: &str =
 /// The directory beside an agent that holds its shared services, for
 /// `--add-dir`.
 pub const SERVICES_DIR: &str = "agy-services";
+
+/// The file in the CLI's data directory that holds a login made over SSH.
+const LOGIN_FILE: &str = "antigravity-oauth-token-unified";
+
+/// Has `agy` keep to its login's file, and leave the keyring alone.
+const FILE_LOGIN_ENV: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
 
 /// What lists its models: a line each, its id, a tab, then its name.
 pub const MODELS_ARGS: &[&str] = &["models"];
@@ -94,6 +102,20 @@ impl AntigravityHome {
     /// `dir` as the CLI's data directory.
     pub fn at(dir: PathBuf) -> AntigravityHome {
         AntigravityHome { dir }
+    }
+
+    /// What `agy` needs in its environment to find the owner's login, if
+    /// anything. In an SSH session it keeps the login in a file; out of one,
+    /// as all that `vibed` starts is, it asks the keyring, which a server
+    /// hasn't got, and then looks for a file by an older name (1.6.1). So a
+    /// login made over SSH read as signed out. Where that file is, `agy` is
+    /// told to use it. Only on Linux: a Mac has its Keychain, and an old file
+    /// mustn't hide the login there. Only whether the file is there is looked
+    /// at, never what it says.
+    pub fn login_env(&self) -> Option<(String, String)> {
+        let there = cfg!(target_os = "linux")
+            && fs::metadata(self.dir.join(LOGIN_FILE)).is_ok_and(|m| m.is_file() && m.len() > 0);
+        there.then(|| (FILE_LOGIN_ENV.to_owned(), "1".to_owned()))
     }
 
     /// Where every conversation's folder is.
@@ -259,6 +281,22 @@ mod tests {
         assert_eq!(
             read_models(out).unwrap_err(),
             "Please sign in to view available models."
+        );
+    }
+
+    #[test]
+    fn a_login_in_a_file_is_pointed_out_on_linux() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = AntigravityHome::at(dir.path().to_owned());
+        assert_eq!(home.login_env(), None, "none: the keyring's, if any");
+        fs::write(dir.path().join(LOGIN_FILE), "").unwrap();
+        assert_eq!(home.login_env(), None, "an empty file is no login");
+        fs::write(dir.path().join(LOGIN_FILE), "{}").unwrap();
+        let told = (FILE_LOGIN_ENV.to_owned(), "1".to_owned());
+        assert_eq!(
+            home.login_env(),
+            cfg!(target_os = "linux").then_some(told),
+            "a Mac's Keychain is never passed over"
         );
     }
 

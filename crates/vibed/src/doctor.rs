@@ -355,15 +355,27 @@ impl Machine {
     }
 
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
+        self.run_with(argv, None)
+    }
+
+    /// [`Machine::run`], with `more` in its environment.
+    fn run_with(
+        &self,
+        argv: &[&str],
+        more: Option<(String, String)>,
+    ) -> Result<(bool, String), String> {
         let out = vibe_env::native::run(
             &Run {
                 argv: argv.iter().map(|s| (*s).to_owned()).collect(),
-                env: vec![
+                env: [
                     ("HOME".into(), self.home.to_string_lossy().into_owned()),
                     ("PATH".into(), self.path()),
                     ("GH_PROMPT_DISABLED".into(), "1".into()),
                     ("NO_COLOR".into(), "1".into()),
-                ],
+                ]
+                .into_iter()
+                .chain(more)
+                .collect(),
                 cwd: self.home.clone(),
                 timeout: COMMAND_TIMEOUT,
             },
@@ -383,6 +395,14 @@ impl Machine {
 }
 
 impl Machine {
+    /// What `kind` needs in its environment to find the owner's login.
+    fn login_env(&self, kind: AgentKind) -> Option<(String, String)> {
+        match kind {
+            AgentKind::Antigravity => vibe_env::AntigravityHome::user(&self.home).login_env(),
+            _ => None,
+        }
+    }
+
     /// The git agents run, unless it's only macOS's stand-in for it.
     fn git_program(&self) -> Result<PathBuf, String> {
         let git = self.which("git").ok_or("git isn't installed")?;
@@ -508,7 +528,7 @@ impl HostChecks for Machine {
             _ => &["login", "status"],
         };
         let signed_in = self
-            .run(&[&[at.as_ref()], status].concat())
+            .run_with(&[&[at.as_ref()], status].concat(), self.login_env(kind))
             .is_ok_and(|(ok, _)| ok);
         Ok(OwnAgent {
             path,
@@ -546,6 +566,8 @@ impl HostChecks for Machine {
             ("PATH".to_owned(), self.path()),
             ("NO_COLOR".to_owned(), "1".to_owned()),
         ];
+        // What the owner set for its agents comes last, so it holds.
+        all.extend(self.login_env(kind));
         all.extend(env.iter().cloned());
         let listing = run_listing(&argv, &all, &self.home, COMMAND_TIMEOUT)?;
         // Only one that worked is kept: signed out, it's asked again.
@@ -1438,7 +1460,37 @@ impl crate::core::Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+
+    /// An Antigravity signed in to over SSH keeps its login in a file, and
+    /// looks there out of an SSH session only when told to: the doctor said
+    /// it wasn't signed in, and its models weren't listed.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_antigravity_signed_in_to_over_ssh_is_signed_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        script(
+            &bin,
+            "agy",
+            "[ \"$1\" = --version ] && { echo 1.6.1; exit; }\n\
+             [ \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\" = 1 ] || { echo 'Error: not signed in'; exit 1; }\n\
+             [ \"$1\" = models ] && printf 'gemini-4-neon-high\\tGemini Neon (High)\\n'\n\
+             exit 0",
+        );
+        let machine =
+            Machine::new(tmp.path()).with_path(format!("{}:/usr/bin:/bin", bin.display()));
+        let agy = AgentKind::Antigravity;
+        assert!(!machine.own_agent(agy).unwrap().signed_in);
+        assert!(!machine.own_models(agy, &[]).unwrap().ok);
+        let data = tmp.path().join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("antigravity-oauth-token-unified"), "{}").unwrap();
+        assert!(machine.own_agent(agy).unwrap().signed_in);
+        let said = machine.own_models(agy, &[]).unwrap();
+        let models = vibe_env::antigravity::read_models(&said.stdout).unwrap();
+        assert_eq!(models[0].id, "gemini-4-neon-high");
+    }
 
     /// Codex's catalog is a megabyte on a line and growing: all of a longer
     /// one is read, apart from what's said beside it, and one that never ends
@@ -2052,8 +2104,7 @@ rmdir "{h}""#,
 
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&p, format!("#!/bin/sh\n{body}\n"));
         p
     }
 

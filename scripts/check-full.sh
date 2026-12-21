@@ -436,7 +436,8 @@ s_cross() {
     rustup target add "$target"
     var=$(printf '%s' "$target" | tr - _)
     # The bundled SQLite is C too: skip it and use the bindings alone.
-    env "CC_$var=$WORK/cross-cc" "AR_$var=$WORK/cross-cc" LIBSQLITE3_SYS_USE_PKG_CONFIG=1 \
+    # No wrapper: sccache won't run a compiler it doesn't recognise.
+    env RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER= "CC_$var=$WORK/cross-cc" "AR_$var=$WORK/cross-cc" LIBSQLITE3_SYS_USE_PKG_CONFIG=1 \
       cargo check --workspace --all-targets --locked --target "$target"
   done
 }
@@ -1196,7 +1197,7 @@ s_menu_live() {
 terminal_tabs() {
   osascript \
     -e 'with timeout of 10 seconds' -e 'tell application "Terminal"' -e 'set n to 0' \
-    -e 'repeat with w in windows' -e 'set n to n + (count of tabs of w)' -e 'end repeat' \
+    -e 'repeat with w in windows' -e 'try' -e 'set n to n + (count of tabs of w)' -e 'end try' -e 'end repeat' \
     -e 'return n' -e 'end tell' -e 'end timeout'
 }
 

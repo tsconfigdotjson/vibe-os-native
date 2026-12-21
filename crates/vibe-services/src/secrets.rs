@@ -584,10 +584,7 @@ mod tests {
     fn a_security_that_hangs_is_given_up_on() {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("security");
-        let tmp = program.with_extension("new");
-        fs::write(&tmp, "#!/bin/sh\nexec sleep 60\n").unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&tmp, &program).unwrap();
+        vibe_testkit::write_executable(&program, "#!/bin/sh\nexec sleep 60\n");
         let store = Keychain::with_program(program, Duration::from_millis(200));
         let started = Instant::now();
         let err = store.load("linear").unwrap_err();
@@ -602,10 +599,7 @@ mod tests {
     fn security_saying_there_is_no_item_is_no_login() {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("security");
-        let tmp = program.with_extension("new");
-        fs::write(&tmp, "#!/bin/sh\nexit 44\n").unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&tmp, &program).unwrap();
+        vibe_testkit::write_executable(&program, "#!/bin/sh\nexit 44\n");
         let store = Keychain::with_program(program, Duration::from_secs(10));
         assert_eq!(store.load("linear").unwrap(), None);
         store.delete("linear").unwrap();
@@ -632,17 +626,13 @@ mod tests {
     /// A stand-in for `security` that records what it's asked.
     fn recording_security(dir: &std::path::Path) -> PathBuf {
         let program = dir.join("security");
-        let tmp = program.with_extension("new");
-        fs::write(
-            &tmp,
+        vibe_testkit::write_executable(
+            &program,
             format!(
                 "#!/bin/sh\necho \"$HOME: $*\" >>{0}/asked\ncat >>{0}/asked\nexit 44\n",
                 dir.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&tmp, &program).unwrap();
+        );
         program
     }
 

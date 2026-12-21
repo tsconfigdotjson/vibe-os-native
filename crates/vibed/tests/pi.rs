@@ -2069,15 +2069,13 @@ async fn a_pi_that_cant_be_installed_fails_the_start_saying_so_and_leaves_nothin
 
 #[tokio::test]
 async fn vibeos_own_older_pi_moves_to_the_pin_and_the_owners_is_left_alone() {
-    use std::os::unix::fs::PermissionsExt;
     let w = NoPi::native().await;
     w.publish();
     w.save_profile();
     // VibeOS's own, from a build that pinned another.
     let old = w.installed("0.9.0");
     fs::create_dir_all(old.parent().unwrap()).unwrap();
-    fs::write(&old, "#!/bin/sh\n").unwrap();
-    fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&old, "#!/bin/sh\n");
     fs::create_dir_all(w.link().parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&old, w.link()).unwrap();
     w.core.repair_setup().await;
@@ -2090,8 +2088,7 @@ async fn vibeos_own_older_pi_moves_to_the_pin_and_the_owners_is_left_alone() {
 
     // The owner's own, however old, is used as it is.
     fs::remove_file(w.link()).unwrap();
-    fs::write(w.link(), "#!/bin/sh\necho mine\n").unwrap();
-    fs::set_permissions(w.link(), fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(w.link(), "#!/bin/sh\necho mine\n");
     w.core.repair_setup().await;
     assert!(fs::symlink_metadata(w.link()).unwrap().is_file());
     assert_eq!(
@@ -2189,13 +2186,11 @@ async fn starts_waiting_on_one_install_share_how_it_went() {
 /// One that's there, and isn't VibeOS's to replace, isn't called something it'll fix.
 #[tokio::test]
 async fn an_owners_pi_that_doesnt_run_is_said_and_left_alone() {
-    use std::os::unix::fs::PermissionsExt;
     let w = NoPi::native().await;
     w.publish();
     w.save_profile();
     fs::create_dir_all(w.link().parent().unwrap()).unwrap();
-    fs::write(w.link(), "#!/bin/sh\necho broken >&2\nexit 3\n").unwrap();
-    fs::set_permissions(w.link(), fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(w.link(), "#!/bin/sh\necho broken >&2\nexit 3\n");
     w.core.repair_setup().await;
     let row = w.doctors_row().await;
     assert_eq!(

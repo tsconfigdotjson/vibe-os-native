@@ -830,8 +830,7 @@ fn a_github_login_waits_for_the_network_and_keeps_its_token_off_the_command_line
 fn a_github_login_takes_an_ssh_origin_over_https_with_it() {
     let tmp = tempfile::tempdir().unwrap();
     let gh = tmp.path().join("gh");
-    fs::write(&gh, "#!/bin/sh\ncat >/dev/null\nexit 0\n").unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&gh, "#!/bin/sh\ncat >/dev/null\nexit 0\n");
     let path = format!(
         "{}:{}",
         tmp.path().display(),
@@ -926,7 +925,7 @@ impl GuestHome {
         } else {
             "exit 1"
         };
-        fs::write(
+        vibe_testkit::write_executable(
             &gh,
             format!(
                 "#!/bin/sh\necho \"$*\" >>\"$HOME/gh-calls\"\ncase \"$2\" in\n\
@@ -934,9 +933,7 @@ impl GuestHome {
                  git-credential) echo username=me; echo password=gho_secret ;;\n\
                  esac\n"
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let path = format!(
             "{}:{}",
             bin.display(),

@@ -185,6 +185,10 @@ public final class AppleScriptTerminal: TerminalScripting {
     public func raise(ttys: [String], busyOnly: [String]) throws -> Bool {
         // Asking a Terminal that isn't running would start it.
         guard isRunning, !(ttys.isEmpty && busyOnly.isEmpty) else { return false }
+        // Terminal lists windows that have no tabs, such as Settings or one
+        // that is closing, and asking one for its tabs is an error (-1728,
+        // or -1719 for one gone mid-walk): those are passed over. Anything
+        // else, a timeout or a refusal, still ends the script.
         let list = { (ttys: [String]) in ttys.map(appleScriptString).joined(separator: ", ") }
         let source = """
             set anyOf to {\(list(ttys))}
@@ -192,16 +196,20 @@ public final class AppleScriptTerminal: TerminalScripting {
             with timeout of \(answerTimeout) seconds
             tell application "Terminal"
                 repeat with w in windows
-                    repeat with t in tabs of w
-                        set theTTY to tty of t
-                        if theTTY is in anyOf or (theTTY is in busyOf and ((busy of t) or ((processes of t) contains \(appleScriptString(process))))) then
-                            set selected of t to true
-                            set miniaturized of w to false
-                            set index of w to 1
-                            activate
-                            return true
-                        end if
-                    end repeat
+                    try
+                        repeat with t in tabs of w
+                            set theTTY to tty of t
+                            if theTTY is in anyOf or (theTTY is in busyOf and ((busy of t) or ((processes of t) contains \(appleScriptString(process))))) then
+                                set selected of t to true
+                                set miniaturized of w to false
+                                set index of w to 1
+                                activate
+                                return true
+                            end if
+                        end repeat
+                    on error why number code
+                        if code is not in {-1728, -1719} then error why number code
+                    end try
                 end repeat
             end tell
             end timeout

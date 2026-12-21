@@ -2228,8 +2228,7 @@ fn a_host_behind_the_mac_upgrades_itself_and_its_agent_keeps_running_body(watch:
     let mut new_build = fs::read(arch.join("vibed")).unwrap();
     new_build.extend_from_slice(b"\n# a new release\n");
     fs::remove_file(arch.join("vibed")).unwrap();
-    fs::write(arch.join("vibed"), &new_build).unwrap();
-    fs::set_permissions(arch.join("vibed"), fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(arch.join("vibed"), &new_build);
     host.pull();
     wait_for("the link to go down", Duration::from_secs(30), || {
         link_is("  down")
@@ -2287,7 +2286,7 @@ fn an_upgrade_cut_short_after_its_files_went_in_is_finished_by_the_next_body(wat
     // the vibed that's running.
     let installed = host.home.join(".local/lib/vibeos/vibed");
     let moved = installed.with_extension("moved");
-    fs::copy(&installed, &moved).unwrap();
+    vibe_testkit::copy_executable(&installed, &moved);
     fs::rename(&moved, &installed).unwrap();
     let again = ok(vibe(&mac.socket, &["host", "upgrade", "vps"]));
     assert!(again.contains("just installed"), "{again}");

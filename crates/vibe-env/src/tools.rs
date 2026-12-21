@@ -262,8 +262,7 @@ mod tests {
         fs::create_dir_all(staging.join(&folder).join("bin")).unwrap();
         fs::create_dir_all(&release).unwrap();
         let bin = staging.join(&folder).join("bin/gh");
-        fs::write(&bin, "#!/bin/sh\necho gh\n").unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&bin, "#!/bin/sh\necho gh\n");
         let name = format!("{folder}.tar.gz");
         let tarball = release.join(&name);
         assert!(

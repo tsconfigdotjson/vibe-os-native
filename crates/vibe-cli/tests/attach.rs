@@ -478,18 +478,15 @@ fn the_programs_own_title_is_kept_out() {
 /// A stand-in for `pbcopy`: a script that keeps each copy it's given, and
 /// where it keeps them.
 fn fake_clipboard(w: &World) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let kept = w.layout.home().join("copied");
     let program = w.layout.home().join("fake-pbcopy");
-    std::fs::write(
+    vibe_testkit::write_executable(
         &program,
         format!(
             "#!/bin/sh\ncat >> '{0}.part' && mv '{0}.part' '{0}'\n",
             kept.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     (program, kept)
 }
 
@@ -569,12 +566,10 @@ fn the_newest_of_many_copies_is_the_one_kept() {
 
 #[test]
 fn a_clipboard_program_that_has_stopped_doesnt_keep_the_terminal() {
-    use std::os::unix::fs::PermissionsExt;
     let w = world();
     let _shim = w.shell();
     let program = w.layout.home().join("stuck-pbcopy");
-    std::fs::write(&program, "#!/bin/sh\nexec sleep 600\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    vibe_testkit::write_executable(&program, "#!/bin/sh\nexec sleep 600\n");
     let mut cmd = w.vibe();
     cmd.args(["attach", "quiet-amber-otter"])
         .env("VIBE_CLIPBOARD", &program);

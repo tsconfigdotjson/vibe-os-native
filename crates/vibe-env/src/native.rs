@@ -219,9 +219,11 @@ pub fn agent_command_in(
                 clean_env: true,
             });
         }
-        AgentHome::Antigravity(_) => {
+        AgentHome::Antigravity(home) => {
             let mut env = pi::allowed_env(inherited);
             env.extend(own);
+            // Before the owner's own settings, which can say otherwise.
+            env.extend(home.login_env());
             command.extend(
                 crate::antigravity::service_args(&launch.env, &h.agent_dir).map_err(|e| {
                     EnvError::new(format!("can't write Antigravity's shared services: {e}"))
@@ -331,11 +333,10 @@ mod tests {
     #[test]
     fn pi_is_asked_about_a_model_with_what_it_would_start_with() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
+
         let tmp = tempfile::tempdir().unwrap();
         let program = tmp.path().join("pi");
-        fs::write(&program, crate::testing::PI_STAND_IN).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&program, crate::testing::PI_STAND_IN);
         let dir = tmp.path().join("agent");
         fs::create_dir_all(&dir).unwrap();
         let mut h = handle(

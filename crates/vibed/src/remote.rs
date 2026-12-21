@@ -1319,12 +1319,10 @@ mod tests {
     /// A real shell here, and one standing in for the server's, with stand-ins for
     /// `ssh` and `sudo`. Says what `sudo` was asked, and what came of it.
     fn run_admin_line(line: &str, sudo_body: &str) -> (std::process::Output, String) {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let write = |name: &str, body: &str| {
             let p = tmp.path().join(name);
-            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            vibe_testkit::write_executable(&p, format!("#!/bin/sh\n{body}\n"));
         };
         write("ssh", "shift 2\nexec /bin/sh -c \"$*\"");
         write(

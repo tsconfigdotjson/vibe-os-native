@@ -695,10 +695,8 @@ echo "ssh-rsa BBBB""#,
     }
 
     fn script(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("gh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&path, format!("#!/bin/sh\n{body}\n"));
         path
     }
 

@@ -593,7 +593,6 @@ async fn new_agents_get_what_the_toolbox_installed_and_sleeping_ones_keep_theirs
 /// [`GCLOUD`] as it is, with stand-ins for `curl` and `ln`, so it needs no VM: `curl` does
 /// as `curl_body` says. Whether it succeeded, and whether the link was made.
 fn install_with_curl(curl_body: &str) -> (bool, bool) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let linked = dir.path().join("linked");
     for (name, body) in [
@@ -601,8 +600,7 @@ fn install_with_curl(curl_body: &str) -> (bool, bool) {
         ("ln", format!("touch '{}'", linked.display())),
     ] {
         let path = dir.path().join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        vibe_testkit::write_executable(&path, format!("#!/bin/sh\n{body}\n"));
     }
     let status = std::process::Command::new("/bin/bash")
         .args(["-c", GCLOUD])

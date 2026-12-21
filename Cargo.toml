@@ -17,6 +17,7 @@ vibe-mcp = { path = "crates/vibe-mcp" }
 vibe-relay = { path = "crates/vibe-relay" }
 vibe-services = { path = "crates/vibe-services" }
 vibe-status = { path = "crates/vibe-status" }
+vibe-testkit = { path = "crates/vibe-testkit" }
 vibed = { path = "crates/vibed" }
 libc = "0.2"
 # TLS for the shared MCP services' outbound calls. ring rather than aws-lc-rs, which
