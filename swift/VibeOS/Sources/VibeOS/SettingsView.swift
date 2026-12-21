@@ -597,6 +597,15 @@ struct ProfileRow: View {
                     )
                     .font(.callout)
                     .foregroundStyle(shown.environment == .macos ? Palette.attention : Color.secondary)
+                    if shown.kind == .antigravity {
+                        // agy puts the account's admin policy above the flag.
+                        Text(
+                            "If your organization's policy requires commands to be reviewed, Antigravity "
+                                + "asks anyway."
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    }
                 }
                 ErrorText(error: error)
                 HStack {

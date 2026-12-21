@@ -476,6 +476,49 @@ async fn a_real_antigravity_answers_in_auto_mode() {
     );
 }
 
+/// Bypass runs a command with nobody asked. That's with a key: an account
+/// whose organization has commands reviewed is asked all the same, as `agy`
+/// puts its policy above the flag, and VibeOS leaves it there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_antigravity_runs_a_command_unasked_in_bypass() {
+    let Some(agy) = binary("agy", "VIBE_TEST_AGY_BIN") else {
+        eprintln!("a_real_antigravity_runs_…: skipped: no `agy`");
+        return;
+    };
+    let w = world(AgentKind::Antigravity, agy, Mode::Bypass).await;
+    let a = w
+        .core
+        .start_agent(AgentStartParams {
+            project: "app".into(),
+            profile: "own".into(),
+            prompt: "run a command".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    w.wait_answered(&a.agent).await;
+    let list = w.core.agents(HostParams { host: None }).await.unwrap();
+    let worktree = &list
+        .agents
+        .iter()
+        .find(|x| x.agent == a.agent)
+        .unwrap()
+        .worktree;
+    assert!(
+        Path::new(worktree).join("ran-a-command").is_file(),
+        "it didn't run. Its screen:\n{}",
+        w.screen(&a.agent).await
+    );
+    w.core
+        .delete_agent(AgentDeleteParams {
+            host: None,
+            agent: a.agent.clone(),
+            force: Some(true),
+        })
+        .await
+        .unwrap();
+}
+
 /// What `agents.models` reads is what the real programs print, run as vibed
 /// runs them: Codex's catalog, with no login, and Antigravity's lines, or its
 /// saying it's signed out.

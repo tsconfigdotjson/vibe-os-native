@@ -174,6 +174,15 @@ fn serve(mut stream: TcpStream, requests: &Mutex<Vec<(String, String)>>) -> std:
                     "id": "call_mock", "name": "call_mcp_tool",
                     "args": {"ServerName": "vibe-linear", "ToolName": "list_issues", "Arguments": {}},
                 }}))
+            } else if !title && said.contains("run a command") {
+                // Leaves a file in the worktree, to show it ran.
+                gemini(json!({"functionCall": {
+                    "id": "call_mock", "name": "run_command",
+                    "args": {
+                        "CommandLine": "touch ran-a-command", "WaitMsBeforeAsync": 5000,
+                        "toolSummary": "Touch a file",
+                    },
+                }}))
             } else {
                 gemini(json!({"text": "Answered."}))
             };
